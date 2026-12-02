@@ -93,10 +93,13 @@ def journal_command(source, boot, since, priority, unit, namespace, search, coun
         cmd.append("--system")
     if boot != "All":
         cmd.append("--boot="+boot)
-    for key, value in (("since", since), ("until", until), ("priority", priority), ("user-unit" if source == "User" else "unit", unit),
+    for key, value in (("since", since), ("until", until), ("priority", priority),
                        ("namespace", namespace), ("grep", search)):
         if value and (key != "priority" or value != "All") and (key != "namespace" or value != "Default"):
             cmd.append("--"+key+"="+value)
+    for name in ([unit] if isinstance(unit, str) else unit):
+        if name:
+            cmd.append(("--user-unit=" if source == "User" else "--unit=") + name)
     return cmd
 
 def read_journal(cmd):
@@ -162,6 +165,107 @@ class TimeRangeDialog(simpledialog.Dialog):
         return True
 
 
+class UnitPicker(tk.Toplevel):
+    """Searchable multi-select; changing search never clears checked units."""
+    def __init__(self, app):
+        super().__init__(app.root)
+        self.app = app
+        self.selected = set(app.active_units)
+        self.query = tk.StringVar()
+        self.summary = tk.StringVar()
+        self.title("Select units")
+        self.geometry("850x550")
+        self.minsize(480, 300)
+        self.transient(app.root)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.bind("<Escape>", lambda event: self.close())
+        header = ttk.Frame(self, padding=8)
+        header.pack(fill="x")
+        ttk.Label(header, text="Search units / status").pack(side="left")
+        search = ttk.Entry(header, textvariable=self.query)
+        search.pack(side="left", fill="x", expand=True, padx=8)
+        ttk.Button(header, text="Clear search", command=lambda: self.query.set("")).pack(side="left")
+        self.tree = ttk.Treeview(self, columns=("unit", "status"), show="headings", selectmode="extended")
+        self.tree.heading("unit", text="Unit")
+        self.tree.heading("status", text="Status")
+        self.tree.column("unit", width=540, minwidth=200)
+        self.tree.column("status", width=220, minwidth=100)
+        pane = ttk.Frame(self, padding=(8, 0))
+        pane.pack(fill="both", expand=True)
+        # Treeview uses the frame as geometry container.
+        self.tree.pack(in_=pane, side="left", fill="both", expand=True)
+        scroll = ttk.Scrollbar(pane, command=self.tree.yview)
+        scroll.pack(side="right", fill="y")
+        self.tree.configure(yscrollcommand=scroll.set)
+        self.tree.bind("<Button-1>", self.click)
+        self.tree.bind("<space>", self.toggle_focused)
+        self.tree.bind("<Control-c>", self.copy_rows)
+        self.tree.bind("<Control-a>", self.select_visible)
+        menu = tk.Menu(self, tearoff=False)
+        menu.add_command(label="Copy selected", command=self.copy_rows)
+        menu.add_command(label="Copy all", command=lambda: self.copy_rows(all_rows=True))
+        self.tree.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
+        bottom = ttk.Frame(self, padding=8)
+        bottom.pack(fill="x")
+        ttk.Label(bottom, textvariable=self.summary).pack(side="left")
+        ttk.Button(bottom, text="Clear all", command=self.clear).pack(side="left", padx=8)
+        ttk.Button(bottom, text="Apply", command=self.apply).pack(side="right")
+        ttk.Button(bottom, text="Cancel", command=self.close).pack(side="right", padx=5)
+        self.query.trace_add("write", lambda *args: self.render())
+        self.render()
+        search.focus_set()
+
+    def render(self):
+        self.tree.delete(*self.tree.get_children())
+        names = self.app.matching_units(self.query.get())
+        for name in names:
+            status = self.app.unit_label(name).split("  [", 1)[-1].rstrip("]")
+            self.tree.insert("", "end", iid=name,
+                             values=(("☑ " if name in self.selected else "☐ ") + name, status))
+        loading = self.app.unit_context() in self.app.unit_jobs
+        self.summary.set(f"{len(self.selected)} selected · {len(names)} shown" + (" · Loading..." if loading else ""))
+
+    def toggle(self, name):
+        if not name:
+            return
+        if name in self.selected:
+            self.selected.remove(name)
+        else:
+            self.selected.add(name)
+        self.tree.set(name, "unit", ("☑ " if name in self.selected else "☐ ") + name)
+        self.summary.set(f"{len(self.selected)} selected · {len(self.tree.get_children())} shown")
+
+    def click(self, event):
+        name = self.tree.identify_row(event.y)
+        if name and self.tree.identify_column(event.x) == "#1" and not (event.state & 5):
+            self.toggle(name)
+
+    def toggle_focused(self, event=None):
+        self.toggle(self.tree.focus())
+        return "break"
+
+    def select_visible(self, event=None):
+        self.tree.selection_set(self.tree.get_children())
+        return "break"
+
+    def copy_rows(self, event=None, all_rows=False):
+        names = self.tree.get_children() if all_rows else self.tree.selection()
+        self.app.clipboard("\n".join(name + "\t" + self.tree.set(name, "status") for name in names))
+        return "break"
+
+    def clear(self):
+        self.selected.clear()
+        self.render()
+
+    def apply(self):
+        self.app.apply_units(self.selected)
+        self.close()
+
+    def close(self):
+        self.app.unit_dialog = None
+        self.destroy()
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -188,8 +292,9 @@ class App:
                              "Last 2 days": "-2d", "Last 7 days": "-7d", "Last 30 days": "-30d"}
         self.time_choices = list(self.time_presets) + ["Custom...", "Between..."]
         self.priority = tk.StringVar(value="All")
-        self.unit = tk.StringVar()
-        self.active_unit = ""
+        self.unit = tk.StringVar(value="All units")
+        self.active_units = []
+        self.unit_dialog = None
         self.unit_cache = {}
         self.unit_jobs = set()
         self.unit_results = queue.Queue()
@@ -218,18 +323,9 @@ class App:
             ttk.Label(toolbar, text=label).grid(row=row, column=column, sticky="w", padx=3, pady=(4, 0) if row else 0)
             widget = ttk.Combobox(toolbar, textvariable=var, values=values, width=width, state="readonly") if values else ttk.Entry(toolbar, textvariable=var, width=width)
             if var is self.unit:
+                widget.destroy()
+                widget = ttk.Button(toolbar, textvariable=self.unit, command=self.open_unit_choices)
                 self.unit_menu = widget
-                widget.configure(state="normal", font=self.unit_font, postcommand=self.open_unit_choices)
-                try:
-                    popdown = widget.tk.call("ttk::combobox::PopdownWindow", str(widget))
-                    widget.tk.call(popdown + ".f.l", "configure", "-font", str(self.unit_font))
-                except tk.TclError:
-                    pass
-                widget.bind("<KeyRelease>", self.filter_units)
-                widget.bind("<Return>", self.apply_unit)
-                widget.bind("<<ComboboxSelected>>", self.apply_unit)
-                widget.bind("<Button-1>", self.open_unit_field, add="+")
-                widget.bind("<Escape>", self.restore_unit)
             if var is self.namespace:
                 self.namespace_menu = widget
                 widget.configure(postcommand=self.refresh_namespaces)
@@ -304,10 +400,9 @@ class App:
         threading.Thread(target=worker, daemon=True).start()
 
     def change_unit_context(self):
-        self.unit.set("")
-        self.active_unit = ""
+        self.unit.set("All units")
+        self.active_units = []
         self.load_units()
-        self.update_unit_choices()
         self.request_refresh()
 
     def request_refresh(self):
@@ -316,10 +411,10 @@ class App:
         else:
             self.refresh()
 
-    def matching_units(self):
-        needle = self.unit.get().strip().casefold()
+    def matching_units(self, query=""):
+        needle = query.strip().casefold()
         names = self.unit_cache.get(self.unit_context(), {})
-        if not needle or needle == "all" or self.unit.get() == self.active_unit:
+        if not needle or needle == "all":
             matches = list(names)
         else:
             matches = [name for name in names if needle in name.casefold() or needle in self.unit_label(name).casefold()]
@@ -340,54 +435,19 @@ class App:
         status = " / ".join(x for x in (states.get("enabled"), runtime) if x)
         return name + "  [" + (status or "unknown") + "]"
 
-    def update_unit_choices(self):
-        self.load_units()
-        labels = [self.unit_label(name) for name in self.matching_units()]
-        self.unit_menu.configure(values=["All"] + labels)
-
     def open_unit_choices(self):
-        self.load_units(force=True)
-        self.update_unit_choices()
-
-    def open_unit_field(self, event):
-        if self.unit_menu.identify(event.x, event.y) in ("textarea", "padding"):
-            self.open_unit_choices()
-            # Post the list from the editable area as well as the arrow.
-            self.root.after_idle(lambda: self.unit_menu.event_generate("<Down>"))
-
-    def filter_units(self, event):
-        if event.keysym in ("Return", "Escape", "Up", "Down", "Left", "Right", "Tab"):
+        if self.unit_dialog is not None:
+            self.unit_dialog.lift()
             return
-        self.update_unit_choices()
+        self.load_units(force=True)
+        dialog = UnitPicker(self)
+        self.unit_dialog = dialog
+        dialog.grab_set()
 
-    def restore_unit(self, event=None):
-        self.unit.set(self.active_unit)
-        self.update_unit_choices()
-        return "break"
-
-    def apply_unit(self, event=None):
-        value = self.unit.get().strip()
-        names = self.unit_cache.get(self.unit_context(), {})
-        # Dropdown labels contain status; journalctl must receive only the unit name.
-        value = value.split("  [", 1)[0]
-        if not value or value.casefold() == "all":
-            value = ""
-        elif value not in names and not any(ch in value for ch in "*?[]"):
-            matches = [name for name in names if value.casefold() in self.unit_label(name).casefold()]
-            if len(matches) == 1:
-                value = matches[0]
-            elif len(matches) > 1:
-                self.update_unit_choices()
-                self.unit_menu.event_generate("<Down>")
-                self.status.set("Select a matching unit")
-                return "break"
-            elif "." not in value:
-                value = value + ".service"
-        self.active_unit = value
-        self.unit.set(value)
-        self.update_unit_choices()
+    def apply_units(self, names):
+        self.active_units = sorted(names, key=str.casefold)
+        self.unit.set(", ".join(self.active_units) if self.active_units else "All units")
         self.request_refresh()
-        return "break"
 
     def select_time(self, event=None):
         selection = self.since.get()
@@ -529,7 +589,7 @@ class App:
             self.status.set("Select a log file with Open log")
             return
         cmd = journal_command(source, self.boot.get(), self.since_value, self.priority.get(),
-                              self.active_unit, self.namespace.get(), search, count, first, self.until_value)
+                              tuple(self.active_units), self.namespace.get(), search, count, first, self.until_value)
         self.busy = True
         self.status.set("Reading logs...")
         def worker():
@@ -548,8 +608,8 @@ class App:
                 break
             self.unit_jobs.discard(key)
             self.unit_cache[key] = units
-            if key == self.unit_context():
-                self.update_unit_choices()
+            if key == self.unit_context() and self.unit_dialog is not None:
+                self.unit_dialog.render()
         try:
             rows, error = self.results.get_nowait()
         except queue.Empty:
