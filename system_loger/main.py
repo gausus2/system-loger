@@ -12,6 +12,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from .JournalUnitTypes import display_sender
 from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
+from . import LnavColors
 
 LEVELS = ("EMERG", "ALERT", "CRIT", "ERROR", "WARN", "NOTICE", "INFO", "DEBUG")
 
@@ -139,6 +140,7 @@ class App:
         self.pending_refresh = False
         self.path = None
         self.dark = True
+        self.syntax_colors = tk.BooleanVar(value=True)
         self.live = False
         self.live_job = None
         self.source = tk.StringVar(value="System")
@@ -208,6 +210,7 @@ class App:
                           ("Copy all", self.copy_all), ("Export", self.export),
                           ("Theme", self.theme)):
             ttk.Button(bar, text=label, command=fn).pack(side="left", padx=2)
+        ttk.Checkbutton(bar, text="Colors", variable=self.syntax_colors, command=self.apply_theme).pack(side="left", padx=2)
         self.live_button = ttk.Button(bar, text="Auto refresh", command=self.toggle_live)
         self.live_button.pack(side="left", padx=2)
         panel = ttk.Frame(root)
@@ -418,6 +421,15 @@ class App:
         self.view.tag_configure("error", foreground="#ff8585" if self.dark else "#a00000")
         self.view.tag_configure("warning", foreground="#e8c46d" if self.dark else "#805200")
         self.view.tag_configure("success", foreground="#85dba7" if self.dark else "#006b2a")
+        enabled = self.syntax_colors.get()
+        for name, colors in LnavColors.PALETTE.items():
+            self.view.tag_configure("syntax_" + name, foreground=colors[0 if self.dark else 1] if enabled else fg)
+        for i, colors in enumerate(LnavColors.IDENTIFIERS):
+            self.view.tag_configure("syntax_id" + str(i), foreground=colors[0 if self.dark else 1] if enabled else fg)
+        for name in ("error", "warning", "success"):
+            if not enabled:
+                self.view.tag_configure(name, foreground=fg)
+        self.view.tag_raise("sel")
 
     def theme(self):
         self.dark = not self.dark
@@ -474,7 +486,10 @@ class App:
                 self.view.configure(state="normal")
                 self.view.delete("1.0", "end")
                 for line, tag in rows:
+                    start = self.view.index("end-1c")
                     self.view.insert("end", line+"\n", tag)
+                    for a, b, style in LnavColors.spans(line):
+                        self.view.tag_add("syntax_" + style, f"{start}+{a}c", f"{start}+{b}c")
                 self.view.configure(state="disabled")
                 self.view.see("1.0" if self.count.get().startswith("First ") or self.count.get() == "All" else "end")
                 self.status.set(f"{len(rows)} entries")
