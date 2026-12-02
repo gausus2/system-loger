@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=System Loger
+Comment=Linux journal and log viewer
+Exec=system-loger
+Icon=utilities-log-viewer
+Terminal=false
+Type=Application
+Categories=System;Monitor;
