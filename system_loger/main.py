@@ -183,15 +183,23 @@ class App:
     def select_lines(self, event=None):
         selection = self.count.get()
         if selection == "Custom...":
-            count = simpledialog.askinteger("Custom lines", "Number of matching entries:", parent=self.root, minvalue=1)
-            if count is None:
-                self.count.set(self.previous_count)
-                return
-            first = messagebox.askyesnocancel("Custom lines", "Show first entries?\nYes = First, No = Last", parent=self.root)
-            if first is None:
-                self.count.set(self.previous_count)
-                return
-            selection = ("First " if first else "Last ") + str(count)
+            while True:
+                value = simpledialog.askstring(
+                    "Custom lines",
+                    "Enter number of entries:\n-100 = First 100\n+100 = Last 100\n100 = Last 100",
+                    parent=self.root)
+                if value is None:
+                    self.count.set(self.previous_count)
+                    return
+                try:
+                    count = int(value.strip())
+                    if count == 0:
+                        raise ValueError
+                except ValueError:
+                    messagebox.showerror("Custom lines", "Enter a non-zero integer.", parent=self.root)
+                    continue
+                break
+            selection = ("First " if count < 0 else "Last ") + str(abs(count))
             self.count.set(selection)
             if selection not in self.line_choices:
                 self.lines_menu.configure(values=self.line_choices[:-1] + [selection, "Custom..."])
