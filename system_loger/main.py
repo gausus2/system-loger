@@ -260,10 +260,20 @@ class App:
 
     def matching_units(self):
         needle = self.unit.get().strip().casefold()
-        names = self.unit_cache.get(self.unit_context(), [])
+        names = self.unit_cache.get(self.unit_context(), {})
         if not needle or needle == "all" or self.unit.get() == self.active_unit:
-            return list(names)
-        return [name for name in names if needle in name.casefold() or needle in self.unit_label(name).casefold()]
+            matches = list(names)
+        else:
+            matches = [name for name in names if needle in name.casefold() or needle in self.unit_label(name).casefold()]
+
+        def sort_key(name):
+            states = names[name]
+            failed = states.get("active") == "failed" or states.get("sub") == "failed"
+            enabled = states.get("enabled") in ("enabled", "enabled-runtime")
+            return (0 if failed else 1 if enabled else 2,
+                    not name.endswith(".service"), name.casefold())
+
+        return sorted(matches, key=sort_key)
 
     def unit_label(self, name):
         states = self.unit_cache.get(self.unit_context(), {}).get(name, {})
