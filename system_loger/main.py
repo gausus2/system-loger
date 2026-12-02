@@ -1,5 +1,7 @@
 """System Loger: independent read-only Linux log viewer."""
 import datetime
+import glob
+import re
 import json
 import queue
 import subprocess
@@ -13,6 +15,31 @@ from .LogHighlight import classify_line
 
 LEVELS = ("EMERG", "ALERT", "CRIT", "ERROR", "WARN", "NOTICE", "INFO", "DEBUG")
 
+# Namespace discovery reused from System Monitoring Center (GPL-3.0).
+def discover_namespaces():
+    """Find named journals from journal directories and journald instances."""
+    found = set()
+    for root in ("/var/log/journal", "/run/log/journal"):
+        for path in glob.glob(root + "/*.*"):
+            name = path.rsplit("/", 1)[-1]
+            if re.fullmatch(r"[0-9a-fA-F]{32}\.[A-Za-z0-9_.-]+", name):
+                found.add(name.split(".", 1)[1])
+    try:
+        result = subprocess.run(
+            ["systemctl", "list-units", "--all", "--type=service",
+             "--plain", "--no-legend", "systemd-journald@*.service"],
+            capture_output=True, text=True, timeout=2, check=False,
+        )
+        for line in result.stdout.splitlines():
+            unit = line.split(None, 1)[0] if line.strip() else ""
+            match = re.fullmatch(r"systemd-journald@([A-Za-z0-9_.-]+)\.service", unit)
+            if match:
+                found.add(match.group(1))
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return sorted(found, key=str.casefold)
+
+
 def journal_command(source, boot, since, priority, unit, namespace, search, count):
     cmd = ["journalctl", "--no-pager", "--output=json", "--lines="+str(count)]
     if source == "Kernel":
@@ -25,7 +52,7 @@ def journal_command(source, boot, since, priority, unit, namespace, search, coun
         cmd.append("--boot="+boot)
     for key, value in (("since", since), ("priority", priority), ("unit", unit),
                        ("namespace", namespace), ("grep", search)):
-        if value and value != "All":
+        if value and (key != "priority" or value != "All") and (key != "namespace" or value != "Default"):
             cmd.append("--"+key+"="+value)
     return cmd
 
@@ -72,7 +99,7 @@ class App:
         self.since = tk.StringVar()
         self.priority = tk.StringVar(value="All")
         self.unit = tk.StringVar()
-        self.namespace = tk.StringVar()
+        self.namespace = tk.StringVar(value="Default")
         self.search = tk.StringVar()
         self.count = tk.StringVar(value="1000")
         self.status = tk.StringVar(value="Ready")
@@ -83,11 +110,15 @@ class App:
                   ("Since", self.since, None, 18),
                   ("Priority", self.priority, ["All", "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"], 9),
                   ("Unit", self.unit, None, 20),
-                  ("Namespace", self.namespace, None, 14),
+                  ("Namespace", self.namespace, ["Default", "*"], 14),
                   ("Lines", self.count, ["100", "500", "1000", "5000"], 7)]
         for i, (label, var, values, width) in enumerate(fields):
             ttk.Label(toolbar, text=label).grid(row=0, column=i, sticky="w", padx=3)
             widget = ttk.Combobox(toolbar, textvariable=var, values=values, width=width, state="readonly") if values else ttk.Entry(toolbar, textvariable=var, width=width)
+            if var is self.namespace:
+                self.namespace_menu = widget
+                widget.configure(postcommand=self.refresh_namespaces)
+                widget.bind("<<ComboboxSelected>>", lambda e: self.refresh())
             widget.grid(row=1, column=i, sticky="ew", padx=3)
         bar = ttk.Frame(root, padding=(8, 0, 8, 8))
         bar.pack(fill="x")
@@ -133,6 +164,9 @@ class App:
         self.apply_theme()
         root.after(100, self.poll)
         self.refresh()
+
+    def refresh_namespaces(self):
+        self.namespace_menu.configure(values=["Default", "*"] + discover_namespaces())
 
     def zoom(self, step):
         size = abs(self.log_font.cget("size"))
