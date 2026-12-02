@@ -19,7 +19,27 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Initial project planning. Version 0.1.0 is the first implementation milestone, not a released or tested application.
+Version 0.1.0 is an initial runnable prototype, not yet GUI-tested. It includes system/kernel/user journal queries, namespace/unit/boot/time/priority filters, regex search, text and gzip log files, copy and export, and optional three-second refresh. True streaming live follow, full application themes, detail views, saved profiles, file boot filters and Debian packaging are planned. Journal priority filtering uses native journal metadata; embedded WARP levels are currently used for display. File mode uses only the file, search and line-count settings.
+
+## Install (Ubuntu / Debian)
+
+```bash
+git clone https://github.com/gausus2/system-loger.git
+cd system-loger
+bash install.sh
+system-loger
+```
+
+Run the GUI as your ordinary user. Journal visibility depends on existing permissions. The installer checks Python syntax, installs python3-tk and copies the application to /opt/system-loger, with a launcher in /usr/local/bin and a desktop menu entry.
+
+## Update
+
+```bash
+git pull
+bash install.sh
+```
+
+Close the application before updating.
 
 ## License
 
