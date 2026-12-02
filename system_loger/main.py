@@ -186,7 +186,7 @@ class App:
             while True:
                 value = simpledialog.askstring(
                     "Custom lines",
-                    "Enter number of entries:\n-100 = First 100\n+100 = Last 100\n100 = Last 100",
+                    "-100 first\n100 last",
                     parent=self.root)
                 if value is None:
                     self.count.set(self.previous_count)
