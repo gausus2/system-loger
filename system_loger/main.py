@@ -42,10 +42,10 @@ def discover_namespaces():
 
 def discover_units(source, namespace):
     """Combine installed, loaded and historical journal unit names."""
-    found = set()
+    found = {}
     if source == "File":
-        return []
-    manager = ["systemctl"] + (["--user"] if source == "User" else [])
+        return {}
+    manager = ["systemctl", "--full"] + (["--user"] if source == "User" else [])
     journal = ["journalctl", "--no-pager", "--quiet"]
     if source == "User":
         journal.append("--user")
@@ -67,10 +67,15 @@ def discover_units(source, namespace):
             for line in run.stdout.splitlines():
                 parts = line.split()
                 if parts and re.fullmatch(r"[^/\s]+\.[a-z][a-z0-9-]*", parts[0]):
-                    found.add(parts[0])
+                    states = found.setdefault(parts[0], {})
+                    if "list-unit-files" in cmd and len(parts) >= 2:
+                        states["enabled"] = parts[1]
+                    elif "list-units" in cmd and len(parts) >= 4:
+                        states["active"] = parts[2]
+                        states["sub"] = parts[3]
         except (OSError, subprocess.TimeoutExpired):
             continue
-    return sorted(found, key=lambda name: (not name.endswith(".service"), name.casefold()))
+    return dict(sorted(found.items(), key=lambda item: (not item[0].endswith(".service"), item[0].casefold())))
 
 
 def journal_command(source, boot, since, priority, unit, namespace, search, count, first=False):
@@ -166,7 +171,7 @@ class App:
             widget = ttk.Combobox(toolbar, textvariable=var, values=values, width=width, state="readonly") if values else ttk.Entry(toolbar, textvariable=var, width=width)
             if var is self.unit:
                 self.unit_menu = widget
-                widget.configure(state="normal", postcommand=self.update_unit_choices)
+                widget.configure(state="normal", postcommand=self.open_unit_choices)
                 widget.bind("<KeyRelease>", self.filter_units)
                 widget.bind("<Return>", self.apply_unit)
                 widget.bind("<<ComboboxSelected>>", self.apply_unit)
@@ -257,16 +262,28 @@ class App:
         needle = self.unit.get().strip().casefold()
         names = self.unit_cache.get(self.unit_context(), [])
         if not needle or needle == "all" or self.unit.get() == self.active_unit:
-            return names
-        return [name for name in names if needle in name.casefold()]
+            return list(names)
+        return [name for name in names if needle in name.casefold() or needle in self.unit_label(name).casefold()]
+
+    def unit_label(self, name):
+        states = self.unit_cache.get(self.unit_context(), {}).get(name, {})
+        active, sub = states.get("active"), states.get("sub")
+        runtime = "failed" if active == "failed" else sub or active
+        status = " / ".join(x for x in (states.get("enabled"), runtime) if x)
+        return name + "  [" + (status or "unknown") + "]"
 
     def update_unit_choices(self):
         self.load_units()
-        self.unit_menu.configure(values=["All"] + self.matching_units())
+        labels = [self.unit_label(name) for name in self.matching_units()]
+        self.unit_menu.configure(values=["All"] + labels)
+
+    def open_unit_choices(self):
+        self.load_units(force=True)
+        self.update_unit_choices()
 
     def open_unit_field(self, event):
         if self.unit_menu.identify(event.x, event.y) in ("textarea", "padding"):
-            self.update_unit_choices()
+            self.open_unit_choices()
             # Post the list from the editable area as well as the arrow.
             self.root.after_idle(lambda: self.unit_menu.event_generate("<Down>"))
 
@@ -282,11 +299,13 @@ class App:
 
     def apply_unit(self, event=None):
         value = self.unit.get().strip()
-        names = self.unit_cache.get(self.unit_context(), [])
+        names = self.unit_cache.get(self.unit_context(), {})
+        # Dropdown labels contain status; journalctl must receive only the unit name.
+        value = value.split("  [", 1)[0]
         if not value or value.casefold() == "all":
             value = ""
         elif value not in names and not any(ch in value for ch in "*?[]"):
-            matches = [name for name in names if value.casefold() in name.casefold()]
+            matches = [name for name in names if value.casefold() in self.unit_label(name).casefold()]
             if len(matches) == 1:
                 value = matches[0]
             elif len(matches) > 1:
