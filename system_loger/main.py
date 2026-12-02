@@ -5,6 +5,7 @@ import queue
 import subprocess
 import threading
 import tkinter as tk
+from tkinter import font as tkfont
 from tkinter import ttk, filedialog, messagebox
 from .JournalUnitTypes import display_sender
 from .WarpJournal import message_text, effective_priority
@@ -102,7 +103,9 @@ class App:
         self.live_button.pack(side="left", padx=2)
         panel = ttk.Frame(root)
         panel.pack(fill="both", expand=True, padx=8)
-        self.view = tk.Text(panel, wrap="none", font="TkFixedFont", undo=False)
+        self.log_font = tkfont.nametofont("TkFixedFont").copy()
+        self.default_font_size = abs(self.log_font.cget("size"))
+        self.view = tk.Text(panel, wrap="none", font=self.log_font, undo=False)
         sy = ttk.Scrollbar(panel, command=self.view.yview)
         sx = ttk.Scrollbar(panel, orient="horizontal", command=self.view.xview)
         self.view.configure(yscrollcommand=sy.set, xscrollcommand=sx.set, state="disabled")
@@ -118,10 +121,29 @@ class App:
         self.view.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
         self.view.bind("<Control-a>", self.select_all)
         self.view.bind("<Control-c>", self.copy_selected)
+        for key in ("plus", "equal", "KP_Add"):
+            root.bind("<Control-" + key + ">", lambda e: self.zoom(1))
+        for key in ("minus", "KP_Subtract"):
+            root.bind("<Control-" + key + ">", lambda e: self.zoom(-1))
+        root.bind("<Control-0>", lambda e: self.zoom(0))
+        self.view.bind("<Control-Button-4>", lambda e: self.zoom(1))
+        self.view.bind("<Control-Button-5>", lambda e: self.zoom(-1))
+        self.view.bind("<Control-MouseWheel>", self.zoom_wheel)
         ttk.Label(root, textvariable=self.status, padding=8).pack(fill="x")
         self.apply_theme()
         root.after(100, self.poll)
         self.refresh()
+
+    def zoom(self, step):
+        size = abs(self.log_font.cget("size"))
+        size = self.default_font_size if step == 0 else max(6, min(36, size + step))
+        self.log_font.configure(size=size)
+        return "break"
+
+    def zoom_wheel(self, event):
+        if event.delta:
+            self.zoom(1 if event.delta > 0 else -1)
+        return "break"
 
     def select_all(self, event=None):
         self.view.tag_add("sel", "1.0", "end-1c")
