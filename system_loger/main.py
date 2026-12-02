@@ -8,7 +8,7 @@ import subprocess
 import threading
 import tkinter as tk
 from tkinter import font as tkfont
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
 from .JournalUnitTypes import display_sender
 from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
@@ -40,8 +40,12 @@ def discover_namespaces():
     return sorted(found, key=str.casefold)
 
 
-def journal_command(source, boot, since, priority, unit, namespace, search, count):
-    cmd = ["journalctl", "--no-pager", "--output=json", "--lines="+str(count)]
+def journal_command(source, boot, since, priority, unit, namespace, search, count, first=False):
+    cmd = ["journalctl", "--no-pager", "--output=json"]
+    if count is not None:
+        cmd.append("--lines=" + ("+" if first else "") + str(count))
+    if search and not first and count is not None:
+        cmd.append("--reverse")
     if source == "Kernel":
         cmd.append("--dmesg")
     elif source == "User":
@@ -70,16 +74,20 @@ def read_journal(cmd):
             rows.append((f"{stamp}  {LEVELS[level]:6}  {display_sender(item)}: {msg}", "error" if level <= 3 else "warning" if level == 4 else "normal"))
         except (ValueError, KeyError, TypeError, OverflowError, OSError):
             continue
+    if "--reverse" in cmd:
+        rows.reverse()
     return rows
 
-def read_file(path, count, search):
+def read_file(path, count, search, first=False):
     from collections import deque
+    from itertools import islice
     import gzip
     import re
     pattern = re.compile(search, re.IGNORECASE) if search else None
     opener = gzip.open if path.endswith(".gz") else open
     with opener(path, "rt", encoding="utf-8", errors="replace") as stream:
-        lines = deque((line.rstrip("\n") for line in stream if not pattern or pattern.search(line)), maxlen=count)
+        matches = (line.rstrip("\n") for line in stream if not pattern or pattern.search(line))
+        lines = list(islice(matches, count)) if first else deque(matches, maxlen=count)
     return [(line, classify_line(line)) for line in lines]
 
 class App:
@@ -90,6 +98,7 @@ class App:
         root.minsize(650, 400)
         self.results = queue.Queue()
         self.busy = False
+        self.pending_refresh = False
         self.path = None
         self.dark = True
         self.live = False
@@ -101,7 +110,10 @@ class App:
         self.unit = tk.StringVar()
         self.namespace = tk.StringVar(value="Default")
         self.search = tk.StringVar()
-        self.count = tk.StringVar(value="1000")
+        self.count = tk.StringVar(value="Last 1000")
+        self.line_choices = ["All", "First 10", "First 100", "First 1000",
+                             "Last 10", "Last 100", "Last 1000", "Custom..."]
+        self.previous_count = "Last 1000"
         self.status = tk.StringVar(value="Ready")
         toolbar = ttk.Frame(root, padding=8)
         toolbar.pack(fill="x")
@@ -111,7 +123,7 @@ class App:
                   ("Priority", self.priority, ["All", "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"], 9),
                   ("Unit", self.unit, None, 20),
                   ("Namespace", self.namespace, ["Default", "*"], 14),
-                  ("Lines", self.count, ["100", "500", "1000", "5000"], 7)]
+                  ("Lines", self.count, self.line_choices, 13)]
         for i, (label, var, values, width) in enumerate(fields):
             ttk.Label(toolbar, text=label).grid(row=0, column=i, sticky="w", padx=3)
             widget = ttk.Combobox(toolbar, textvariable=var, values=values, width=width, state="readonly") if values else ttk.Entry(toolbar, textvariable=var, width=width)
@@ -119,6 +131,9 @@ class App:
                 self.namespace_menu = widget
                 widget.configure(postcommand=self.refresh_namespaces)
                 widget.bind("<<ComboboxSelected>>", lambda e: self.refresh())
+            if var is self.count:
+                self.lines_menu = widget
+                widget.bind("<<ComboboxSelected>>", self.select_lines)
             widget.grid(row=1, column=i, sticky="ew", padx=3)
         bar = ttk.Frame(root, padding=(8, 0, 8, 8))
         bar.pack(fill="x")
@@ -164,6 +179,29 @@ class App:
         self.apply_theme()
         root.after(100, self.poll)
         self.refresh()
+
+    def select_lines(self, event=None):
+        selection = self.count.get()
+        if selection == "Custom...":
+            count = simpledialog.askinteger("Custom lines", "Number of matching entries:", parent=self.root, minvalue=1)
+            if count is None:
+                self.count.set(self.previous_count)
+                return
+            first = messagebox.askyesnocancel("Custom lines", "Show first entries?\nYes = First, No = Last", parent=self.root)
+            if first is None:
+                self.count.set(self.previous_count)
+                return
+            selection = ("First " if first else "Last ") + str(count)
+            self.count.set(selection)
+            if selection not in self.line_choices:
+                self.lines_menu.configure(values=self.line_choices[:-1] + [selection, "Custom..."])
+        self.previous_count = selection
+        if selection == "All" and self.live:
+            self.toggle_live()
+        if self.busy:
+            self.pending_refresh = True
+        else:
+            self.refresh()
 
     def refresh_namespaces(self):
         self.namespace_menu.configure(values=["Default", "*"] + discover_namespaces())
@@ -226,17 +264,19 @@ class App:
         if self.busy:
             return
         source, path, search = self.source.get(), self.path, self.search.get()
-        count = int(self.count.get())
+        selection = self.count.get()
+        first = selection.startswith("First ")
+        count = None if selection == "All" else int(selection.split()[-1])
         if source == "File" and not path:
             self.status.set("Select a log file with Open log")
             return
         cmd = journal_command(source, self.boot.get(), self.since.get(), self.priority.get(),
-                              self.unit.get(), self.namespace.get(), search, count)
+                              self.unit.get(), self.namespace.get(), search, count, first)
         self.busy = True
         self.status.set("Reading logs...")
         def worker():
             try:
-                rows = read_file(path, count, search) if source == "File" else read_journal(cmd)
+                rows = read_file(path, count, search, first) if source == "File" else read_journal(cmd)
                 self.results.put((rows, None))
             except Exception as exc:
                 self.results.put(([], str(exc)))
@@ -257,11 +297,17 @@ class App:
                 for line, tag in rows:
                     self.view.insert("end", line+"\n", tag)
                 self.view.configure(state="disabled")
-                self.view.see("end")
+                self.view.see("1.0" if self.count.get().startswith("First ") or self.count.get() == "All" else "end")
                 self.status.set(f"{len(rows)} entries")
+            if self.pending_refresh:
+                self.pending_refresh = False
+                self.refresh()
         self.root.after(100, self.poll)
 
     def toggle_live(self):
+        if not self.live and self.count.get() == "All":
+            self.status.set("Auto refresh is disabled for All entries")
+            return
         self.live = not self.live
         self.live_button.configure(text="Pause refresh" if self.live else "Auto refresh")
         if self.live:
