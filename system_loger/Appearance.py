@@ -32,11 +32,14 @@ class GuiTheme:
         self.native_dark = self.is_dark(self.native_bg)
         for name, dark in (("LogerDark", True), ("LogerLight", False)):
             bg, fg, field, button = ("#26292e", "#e2e5e9", "#191c21", "#363b43") if dark else ("#eeeeee", "#202020", "#ffffff", "#e1e3e5")
+            edge = "#626870" if dark else "#b7bbc0"
             settings = {
-                ".": {"configure": {"background": bg, "foreground": fg, "fieldbackground": field, "bordercolor": button, "troughcolor": bg, "selectbackground": "#34699a", "selectforeground": "#ffffff", "insertcolor": fg}},
-                "TButton": {"configure": {"background": button}, "map": {"background": [("active", "#4b6179" if dark else "#cbd9e7"), ("pressed", "#34699a")], "foreground": [("disabled", "#888888")]}},
+                ".": {"configure": {"background": bg, "foreground": fg, "fieldbackground": field, "bordercolor": edge, "lightcolor": edge, "darkcolor": edge, "focuscolor": edge, "arrowcolor": fg, "troughcolor": bg, "selectbackground": "#34699a", "selectforeground": "#ffffff", "insertcolor": fg}},
+                "TButton": {"configure": {"background": button, "bordercolor": edge, "lightcolor": button, "darkcolor": button, "focuscolor": edge}, "map": {"background": [("active", "#4b6179" if dark else "#cbd9e7"), ("pressed", "#34699a")], "foreground": [("disabled", "#888888")]}},
                 "TCheckbutton": {"map": {"background": [("active", button)]}},
-                "TCombobox": {"map": {"fieldbackground": [("readonly", field)], "foreground": [("readonly", fg)], "selectbackground": [("readonly", "#34699a")]}},
+                "TEntry": {"configure": {"bordercolor": edge, "lightcolor": edge, "darkcolor": edge}, "map": {"bordercolor": [("focus", "#87919d" if dark else "#8796a6")]}},
+                "TScrollbar": {"configure": {"background": button, "bordercolor": edge, "lightcolor": button, "darkcolor": button, "arrowcolor": fg}},
+                "TCombobox": {"configure": {"bordercolor": edge, "lightcolor": edge, "darkcolor": edge, "background": button, "arrowcolor": fg}, "map": {"fieldbackground": [("readonly", field)], "foreground": [("readonly", fg)], "selectbackground": [("readonly", "#34699a")], "bordercolor": [("focus", "#87919d" if dark else "#8796a6")]}},
                 "Treeview": {"configure": {"background": field, "fieldbackground": field, "foreground": fg}, "map": {"background": [("selected", "#34699a")], "foreground": [("selected", "#ffffff")]}},
                 "Treeview.Heading": {"configure": {"background": button, "foreground": fg}},
             }
