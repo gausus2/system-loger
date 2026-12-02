@@ -281,6 +281,40 @@ class UnitPicker(tk.Toplevel):
         self.destroy()
 
 
+def system_dark_theme(root):
+    """Read desktop color preference, falling back to the native Tk palette."""
+    commands = [
+        (["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"], "scheme"),
+        (["xfconf-query", "-c", "xsettings", "-p", "/Net/ThemeName"], "theme"),
+        (["gsettings", "get", "org.gnome.desktop.interface", "gtk-theme"], "theme"),
+    ]
+    import os
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+    if "xfce" in desktop:
+        commands[0], commands[1] = commands[1], commands[0]
+    for command, kind in commands:
+        try:
+            run = subprocess.run(command, capture_output=True, text=True, timeout=1)
+            if run.returncode:
+                continue
+            value = run.stdout.strip().strip("'\"").lower()
+            if kind == "scheme":
+                if value == "prefer-dark":
+                    return True
+                if value == "prefer-light":
+                    return False
+            elif value:
+                return "dark" in value or "black" in value
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    color = ttk.Style(root).lookup("TEntry", "fieldbackground") or root.cget("background")
+    try:
+        red, green, blue = root.winfo_rgb(color)
+        return (0.2126 * red + 0.7152 * green + 0.0722 * blue) < 32768
+    except tk.TclError:
+        return False
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -291,7 +325,8 @@ class App:
         self.busy = False
         self.pending_refresh = False
         self.path = None
-        self.dark = True
+        self.theme_mode = tk.StringVar(value="System")
+        self.dark = system_dark_theme(root)
         self.syntax_colors = tk.BooleanVar(value=True)
         self.live = False
         self.live_job = None
@@ -363,8 +398,11 @@ class App:
         entry.bind("<Return>", lambda e: self.refresh())
         for label, fn in (("Refresh", self.refresh), ("Open log", self.open_file),
                           ("Copy all", self.copy_all), ("Export", self.export),
-                          ("Theme", self.theme)):
+                          ):
             ttk.Button(bar, text=label, command=fn).pack(side="left", padx=2)
+        theme_menu = ttk.Combobox(bar, textvariable=self.theme_mode, values=["System", "Light", "Dark"], width=8, state="readonly")
+        theme_menu.pack(side="left", padx=2)
+        theme_menu.bind("<<ComboboxSelected>>", lambda event: self.theme())
         ttk.Checkbutton(bar, text="Colors", variable=self.syntax_colors, command=self.apply_theme).pack(side="left", padx=2)
         self.live_button = ttk.Button(bar, text="Auto refresh", command=self.toggle_live)
         self.live_button.pack(side="left", padx=2)
@@ -583,7 +621,8 @@ class App:
         self.view.tag_raise("sel")
 
     def theme(self):
-        self.dark = not self.dark
+        mode = self.theme_mode.get()
+        self.dark = system_dark_theme(self.root) if mode == "System" else mode == "Dark"
         self.apply_theme()
 
     def open_file(self):
