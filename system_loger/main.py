@@ -166,12 +166,22 @@ class App:
                   ("Unit", self.unit, ["All"], 24),
                   ("Namespace", self.namespace, ["Default", "*"], 14),
                   ("Lines", self.count, self.line_choices, 13)]
+        self.unit_font = tkfont.nametofont("TkDefaultFont").copy()
+        self.unit_font.configure(size=max(8, abs(self.unit_font.cget("size")) - 2))
         for i, (label, var, values, width) in enumerate(fields):
-            ttk.Label(toolbar, text=label).grid(row=0, column=i, sticky="w", padx=3)
+            row = 2 if var is self.unit else 0
+            column = 0 if var is self.unit else i - (1 if i > 4 else 0)
+            span = 6 if var is self.unit else 1
+            ttk.Label(toolbar, text=label).grid(row=row, column=column, sticky="w", padx=3, pady=(4, 0) if row else 0)
             widget = ttk.Combobox(toolbar, textvariable=var, values=values, width=width, state="readonly") if values else ttk.Entry(toolbar, textvariable=var, width=width)
             if var is self.unit:
                 self.unit_menu = widget
-                widget.configure(state="normal", postcommand=self.open_unit_choices)
+                widget.configure(state="normal", font=self.unit_font, postcommand=self.open_unit_choices)
+                try:
+                    popdown = widget.tk.call("ttk::combobox::PopdownWindow", str(widget))
+                    widget.tk.call(popdown + ".f.l", "configure", "-font", str(self.unit_font))
+                except tk.TclError:
+                    pass
                 widget.bind("<KeyRelease>", self.filter_units)
                 widget.bind("<Return>", self.apply_unit)
                 widget.bind("<<ComboboxSelected>>", self.apply_unit)
@@ -186,7 +196,8 @@ class App:
             if var is self.count:
                 self.lines_menu = widget
                 widget.bind("<<ComboboxSelected>>", self.select_lines)
-            widget.grid(row=1, column=i, sticky="ew", padx=3)
+            widget.grid(row=row + 1, column=column, columnspan=span, sticky="ew", padx=3)
+        toolbar.columnconfigure(2, weight=1)
         bar = ttk.Frame(root, padding=(8, 0, 8, 8))
         bar.pack(fill="x")
         ttk.Label(bar, text="Search / regex").pack(side="left")
