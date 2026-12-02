@@ -79,13 +79,16 @@ def discover_units(source, namespace):
     return dict(sorted(found.items(), key=lambda item: (not item[0].endswith(".service"), item[0].casefold())))
 
 
-def journal_command(source, boot, since, priority, unit, namespace, search, count, first=False, until=""):
+def journal_command(source, boot, since, priority, unit, namespace, search, count, first=False, until="", file_path=None):
     cmd = ["journalctl", "--no-pager", "--all", "--output=json"]
     if count is not None:
         cmd.append("--lines=" + ("+" if first else "") + str(count))
     if search and not first and count is not None:
         cmd.append("--reverse")
-    if source == "Kernel":
+    if file_path is not None:
+        cmd.append("--file=" + glob.escape(file_path))
+        namespace = "Default"
+    elif source == "Kernel":
         cmd.append("--dmesg")
     elif source == "User":
         cmd.append("--user")
@@ -120,11 +123,20 @@ def read_journal(cmd):
         rows.reverse()
     return rows
 
-def read_file(path, count, search, first=False):
+def is_journal_file(path):
+    with open(path, "rb") as stream:
+        return stream.read(8) == b"LPKSHHRH"
+
+
+def read_file(path, count, search, first=False, journal_cmd=None):
     from collections import deque
     from itertools import islice
     import gzip
     import re
+    if is_journal_file(path):
+        if journal_cmd is None:
+            journal_cmd = journal_command("File", "All", "", "All", (), "Default", search, count, first, file_path=path)
+        return read_journal(journal_cmd)
     pattern = re.compile(search, re.IGNORECASE) if search else None
     with open(path, "rb") as probe:
         compressed = probe.read(2) == b"\x1f\x8b"
@@ -663,7 +675,10 @@ class App:
         if path:
             self.path = path
             self.source.set("File")
-            self.refresh()
+            self.active_units = []
+            self.unit.set("All units")
+            self.boot.set("All")
+            self.request_refresh()
 
     def refresh(self):
         if self.busy:
@@ -676,12 +691,13 @@ class App:
             self.status.set("Select a log file with Open log")
             return
         cmd = journal_command(source, self.boot.get(), self.since_value, self.priority.get(),
-                              tuple(self.active_units), self.namespace.get(), search, count, first, self.until_value)
+                              tuple(self.active_units), self.namespace.get(), search, count, first, self.until_value,
+                              file_path=path if source == "File" else None)
         self.busy = True
         self.status.set("Reading logs...")
         def worker():
             try:
-                rows = read_file(path, count, search, first) if source == "File" else read_journal(cmd)
+                rows = read_file(path, count, search, first, cmd) if source == "File" else read_journal(cmd)
                 self.results.put((rows, None))
             except Exception as exc:
                 self.results.put(([], str(exc)))
