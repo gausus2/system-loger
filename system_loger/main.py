@@ -12,7 +12,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from .JournalUnitTypes import display_sender
 from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
-from . import LnavColors
+from . import LnavColors, Appearance
 
 LEVELS = ("EMERG", "ALERT", "CRIT", "ERROR", "WARN", "NOTICE", "INFO", "DEBUG")
 
@@ -325,8 +325,12 @@ class App:
         self.busy = False
         self.pending_refresh = False
         self.path = None
-        self.theme_mode = tk.StringVar(value="System")
-        self.dark = system_dark_theme(root)
+        config = Appearance.load()
+        self.theme_mode = tk.StringVar(value=config["log"])
+        self.gui_mode = tk.StringVar(value=config["gui"])
+        self.system_dark = system_dark_theme(root)
+        self.gui_theme = Appearance.GuiTheme(root)
+        self.dark = self.system_dark if self.theme_mode.get() == "System" else self.theme_mode.get() == "Dark"
         self.syntax_colors = tk.BooleanVar(value=True)
         self.live = False
         self.live_job = None
@@ -400,9 +404,6 @@ class App:
                           ("Copy all", self.copy_all), ("Export", self.export),
                           ):
             ttk.Button(bar, text=label, command=fn).pack(side="left", padx=2)
-        theme_menu = ttk.Combobox(bar, textvariable=self.theme_mode, values=["System", "Light", "Dark"], width=8, state="readonly")
-        theme_menu.pack(side="left", padx=2)
-        theme_menu.bind("<<ComboboxSelected>>", lambda event: self.theme())
         ttk.Checkbutton(bar, text="Colors", variable=self.syntax_colors, command=self.apply_theme).pack(side="left", padx=2)
         self.live_button = ttk.Button(bar, text="Auto refresh", command=self.toggle_live)
         self.live_button.pack(side="left", padx=2)
@@ -434,7 +435,11 @@ class App:
         self.view.bind("<Control-Button-4>", lambda e: self.zoom(1))
         self.view.bind("<Control-Button-5>", lambda e: self.zoom(-1))
         self.view.bind("<Control-MouseWheel>", self.zoom_wheel)
-        ttk.Label(root, textvariable=self.status, padding=8).pack(fill="x")
+        footer = ttk.Frame(root, padding=4)
+        footer.pack(fill="x")
+        ttk.Button(footer, text="Settings", command=self.open_settings).pack(side="right")
+        ttk.Label(footer, textvariable=self.status, padding=4).pack(side="left", fill="x", expand=True)
+        self.gui_theme.apply(self.gui_mode.get(), self.system_dark)
         self.apply_theme()
         root.after(100, self.poll)
         self.load_units()
@@ -620,9 +625,37 @@ class App:
                 self.view.tag_configure(name, foreground=fg)
         self.view.tag_raise("sel")
 
+    def open_settings(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Settings")
+        dialog.transient(self.root)
+        dialog.resizable(False, False)
+        frame = ttk.Frame(dialog, padding=14)
+        frame.pack(fill="both", expand=True)
+        gui = tk.StringVar(value=self.gui_mode.get())
+        log = tk.StringVar(value=self.theme_mode.get())
+        for row, (label, value) in enumerate((("GUI theme", gui), ("Log theme", log))):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=5, pady=6)
+            ttk.Combobox(frame, textvariable=value, values=Appearance.MODES, state="readonly", width=14).grid(row=row, column=1, padx=5)
+        def apply():
+            self.gui_mode.set(gui.get())
+            self.theme_mode.set(log.get())
+            self.theme()
+            try:
+                Appearance.save(gui.get(), log.get())
+            except OSError as exc:
+                messagebox.showerror("Settings", str(exc), parent=dialog)
+                return
+            dialog.destroy()
+        ttk.Button(frame, text="Cancel", command=dialog.destroy).grid(row=2, column=0, pady=8)
+        ttk.Button(frame, text="Apply", command=apply).grid(row=2, column=1, pady=8)
+        dialog.grab_set()
+
     def theme(self):
+        self.system_dark = system_dark_theme(self.root)
+        self.gui_theme.apply(self.gui_mode.get(), self.system_dark)
         mode = self.theme_mode.get()
-        self.dark = system_dark_theme(self.root) if mode == "System" else mode == "Dark"
+        self.dark = self.system_dark if mode == "System" else mode == "Dark"
         self.apply_theme()
 
     def open_file(self):
