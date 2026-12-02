@@ -79,7 +79,7 @@ def discover_units(source, namespace):
     return dict(sorted(found.items(), key=lambda item: (not item[0].endswith(".service"), item[0].casefold())))
 
 
-def journal_command(source, boot, since, priority, unit, namespace, search, count, first=False):
+def journal_command(source, boot, since, priority, unit, namespace, search, count, first=False, until=""):
     cmd = ["journalctl", "--no-pager", "--output=json"]
     if count is not None:
         cmd.append("--lines=" + ("+" if first else "") + str(count))
@@ -93,7 +93,7 @@ def journal_command(source, boot, since, priority, unit, namespace, search, coun
         cmd.append("--system")
     if boot != "All":
         cmd.append("--boot="+boot)
-    for key, value in (("since", since), ("priority", priority), ("user-unit" if source == "User" else "unit", unit),
+    for key, value in (("since", since), ("until", until), ("priority", priority), ("user-unit" if source == "User" else "unit", unit),
                        ("namespace", namespace), ("grep", search)):
         if value and (key != "priority" or value != "All") and (key != "namespace" or value != "Default"):
             cmd.append("--"+key+"="+value)
@@ -129,6 +129,39 @@ def read_file(path, count, search, first=False):
         lines = list(islice(matches, count)) if first else deque(matches, maxlen=count)
     return [(line, classify_line(line)) for line in lines]
 
+class TimeRangeDialog(simpledialog.Dialog):
+    def __init__(self, parent):
+        self.result = None
+        super().__init__(parent, title="Between")
+
+    def body(self, frame):
+        now = datetime.datetime.now()
+        fmt = "%Y-%m-%d %H:%M:%S"
+        ttk.Label(frame, text="YYYY-MM-DD HH:MM:SS (local time)").grid(row=0, column=0, columnspan=2, pady=5)
+        self.start = ttk.Entry(frame, width=24)
+        self.end = ttk.Entry(frame, width=24)
+        for row, label, entry, value in (
+            (1, "From", self.start, now - datetime.timedelta(hours=1)),
+            (2, "To", self.end, now),
+        ):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=5, pady=3)
+            entry.grid(row=row, column=1, padx=5, pady=3)
+            entry.insert(0, value.strftime(fmt))
+        return self.start
+
+    def validate(self):
+        try:
+            start = datetime.datetime.fromisoformat(self.start.get().strip())
+            end = datetime.datetime.fromisoformat(self.end.get().strip())
+            if start.tzinfo or end.tzinfo or start > end:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Between", "Enter valid local dates and times, From <= To.", parent=self)
+            return False
+        self.result = (start.strftime("%Y-%m-%d %H:%M:%S"), end.strftime("%Y-%m-%d %H:%M:%S"))
+        return True
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -145,7 +178,15 @@ class App:
         self.live_job = None
         self.source = tk.StringVar(value="System")
         self.boot = tk.StringVar(value="0")
-        self.since = tk.StringVar()
+        self.since = tk.StringVar(value="All")
+        self.since_value = ""
+        self.until_value = ""
+        self.previous_since = "All"
+        self.time_presets = {"All": "", "Last 5 minutes": "-5min", "Last 15 minutes": "-15min",
+                             "Last 30 minutes": "-30min", "Last 1 hour": "-1h", "Last 3 hours": "-3h",
+                             "Last 6 hours": "-6h", "Last 12 hours": "-12h", "Last 24 hours": "-24h",
+                             "Last 2 days": "-2d", "Last 7 days": "-7d", "Last 30 days": "-30d"}
+        self.time_choices = list(self.time_presets) + ["Custom...", "Between..."]
         self.priority = tk.StringVar(value="All")
         self.unit = tk.StringVar()
         self.active_unit = ""
@@ -163,7 +204,7 @@ class App:
         toolbar.pack(fill="x")
         fields = [("Source", self.source, ["System", "Kernel", "User", "File"], 10),
                   ("Boot", self.boot, ["All", "0", "-1", "-2", "-3"], 6),
-                  ("Since", self.since, None, 18),
+                  ("Since", self.since, self.time_choices, 22),
                   ("Priority", self.priority, ["All", "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"], 9),
                   ("Unit", self.unit, ["All"], 24),
                   ("Namespace", self.namespace, ["Default", "*"], 14),
@@ -195,6 +236,9 @@ class App:
                 widget.bind("<<ComboboxSelected>>", lambda e: self.change_unit_context())
             if var is self.source:
                 widget.bind("<<ComboboxSelected>>", lambda e: self.change_unit_context())
+            if var is self.since:
+                self.since_menu = widget
+                widget.bind("<<ComboboxSelected>>", self.select_time)
             if var is self.count:
                 self.lines_menu = widget
                 widget.bind("<<ComboboxSelected>>", self.select_lines)
@@ -345,6 +389,38 @@ class App:
         self.request_refresh()
         return "break"
 
+    def select_time(self, event=None):
+        selection = self.since.get()
+        if selection in self.time_presets:
+            start, end = self.time_presets[selection], ""
+        elif selection == "Custom...":
+            value = simpledialog.askstring(
+                "Custom time", "5min / 2h / 3d\nOr: YYYY-MM-DD HH:MM:SS",
+                parent=self.root)
+            if value is None or not value.strip():
+                self.since.set(self.previous_since)
+                return
+            start = value.strip()
+            if re.fullmatch(r"\d+\s*(?:min|m|h|d|s|w)", start):
+                start = "-" + start.replace(" ", "")
+            end = ""
+            selection = "Since " + start
+        elif selection == "Between...":
+            dialog = TimeRangeDialog(self.root)
+            if dialog.result is None:
+                self.since.set(self.previous_since)
+                return
+            start, end = dialog.result
+            selection = start + " — " + end
+        else:
+            return
+        self.since_value, self.until_value = start, end
+        self.previous_since = selection
+        choices = self.time_choices if selection in self.time_choices else self.time_choices + [selection]
+        self.since_menu.configure(values=choices)
+        self.since.set(selection)
+        self.request_refresh()
+
     def select_lines(self, event=None):
         selection = self.count.get()
         if selection == "Custom...":
@@ -452,8 +528,8 @@ class App:
         if source == "File" and not path:
             self.status.set("Select a log file with Open log")
             return
-        cmd = journal_command(source, self.boot.get(), self.since.get(), self.priority.get(),
-                              self.active_unit, self.namespace.get(), search, count, first)
+        cmd = journal_command(source, self.boot.get(), self.since_value, self.priority.get(),
+                              self.active_unit, self.namespace.get(), search, count, first, self.until_value)
         self.busy = True
         self.status.set("Reading logs...")
         def worker():
