@@ -141,16 +141,6 @@ def read_file(path, count, search, first=False, journal_cmd=None):
     with open(path, "rb") as probe:
         compressed = probe.read(2) == b"\x1f\x8b"
     opener = gzip.open if compressed else open
-    with opener(path, "rb") as probe:
-        sample = probe.read(65536)
-    # Text logs may contain tabs, newlines and ANSI escape sequences.
-    # Reject NUL bytes, excessive control bytes and invalid UTF-8.
-    controls = sum(byte < 32 and byte not in (9, 10, 13, 27) for byte in sample)
-    decoded = sample.decode("utf-8", errors="replace")
-    invalid = decoded.count("\ufffd")
-    if b"\x00" in sample or controls > max(2, len(sample) * 0.01) or invalid > max(3, len(sample) * 0.01):
-        raise ValueError("Binary or unsupported log format: " + path +
-                         " — use the appropriate reader (e.g. atop -r FILE).")
     with opener(path, "rt", encoding="utf-8", errors="replace") as stream:
         matches = (line.rstrip("\n") for line in stream if not pattern or pattern.search(line))
         lines = list(islice(matches, count)) if first else deque(matches, maxlen=count)
