@@ -13,7 +13,7 @@ PALETTE = {
     "path": ("#61d66d", "#087b25"),
     "quoted": ("#9bd77b", "#387000"),
     "key": ("#81c7ce", "#286b73"),
-    "number": ("#a8b8ed", "#405a9c"),
+    "number": ("#9fc5ff", "#315ca8"),
     "pid": ("#c5a1ee", "#653f92"),
     "sql": ("#d6a8ef", "#753b91"),
     "xml": ("#e2a76f", "#8b4b12"),
@@ -27,7 +27,12 @@ EXTRA = (
     ("sql", re.compile(r"\b(?:SELECT|INSERT|UPDATE|DELETE|FROM|WHERE|JOIN|CREATE|ALTER|DROP)\b")),
     ("xml", re.compile(r"</?[A-Za-z][^<>]*>")),
     ("ip", re.compile(r"(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,}[0-9a-fA-F]{0,4}(?![\w:])")),
-    ("number", re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?:%|ms|MiB|GiB)?(?![\w.])")),
+    ("number", re.compile(
+        r"(?<![\w.,])[-+]?(?:\d+(?:[.,]\d+)*|[.,]\d+)"
+        r"(?:[eE][-+]?\d+)?"
+        r"(?:[ \t]?(?:[KMGTPE]i?B(?:/s)?|[KMGTPE](?:/s)?|B(?:/s)?|"
+        r"ns|us|µs|ms|s|min|h|Hz|kHz|MHz|GHz|mV|V|mA|A|W|°C|%))?"
+        r"(?![\w]|[.,]\d)", re.IGNORECASE)),
 )
 
 def spans(line):
