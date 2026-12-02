@@ -80,7 +80,7 @@ def discover_units(source, namespace):
 
 
 def journal_command(source, boot, since, priority, unit, namespace, search, count, first=False, until=""):
-    cmd = ["journalctl", "--no-pager", "--output=json"]
+    cmd = ["journalctl", "--no-pager", "--all", "--output=json"]
     if count is not None:
         cmd.append("--lines=" + ("+" if first else "") + str(count))
     if search and not first and count is not None:
@@ -303,10 +303,10 @@ class App:
         self.unit_results = queue.Queue()
         self.namespace = tk.StringVar(value="Default")
         self.search = tk.StringVar()
-        self.count = tk.StringVar(value="Last 1000")
+        self.count = tk.StringVar(value="All")
         self.line_choices = ["All", "First 10", "First 100", "First 1000",
                              "Last 10", "Last 100", "Last 1000", "Custom..."]
-        self.previous_count = "Last 1000"
+        self.previous_count = "All"
         self.status = tk.StringVar(value="Ready")
         toolbar = ttk.Frame(root, padding=8)
         toolbar.pack(fill="x")
