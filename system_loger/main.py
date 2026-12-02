@@ -40,6 +40,39 @@ def discover_namespaces():
     return sorted(found, key=str.casefold)
 
 
+def discover_units(source, namespace):
+    """Combine installed, loaded and historical journal unit names."""
+    found = set()
+    if source == "File":
+        return []
+    manager = ["systemctl"] + (["--user"] if source == "User" else [])
+    journal = ["journalctl", "--no-pager", "--quiet"]
+    if source == "User":
+        journal.append("--user")
+    else:
+        journal.append("--system")
+    if namespace != "Default":
+        journal.append("--namespace=" + namespace)
+    commands = [
+        manager + ["list-unit-files", "--no-legend", "--no-pager"],
+        manager + ["list-units", "--all", "--plain", "--no-legend", "--no-pager"],
+    ]
+    fields = ("_SYSTEMD_USER_UNIT", "USER_UNIT") if source == "User" else ("_SYSTEMD_UNIT", "UNIT", "OBJECT_SYSTEMD_UNIT")
+    commands += [journal + ["--field=" + field] for field in fields]
+    for cmd in commands:
+        try:
+            run = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=5)
+            if run.returncode:
+                continue
+            for line in run.stdout.splitlines():
+                parts = line.split()
+                if parts and re.fullmatch(r"[^/\s]+\.[a-z][a-z0-9-]*", parts[0]):
+                    found.add(parts[0])
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return sorted(found, key=lambda name: (not name.endswith(".service"), name.casefold()))
+
+
 def journal_command(source, boot, since, priority, unit, namespace, search, count, first=False):
     cmd = ["journalctl", "--no-pager", "--output=json"]
     if count is not None:
@@ -54,7 +87,7 @@ def journal_command(source, boot, since, priority, unit, namespace, search, coun
         cmd.append("--system")
     if boot != "All":
         cmd.append("--boot="+boot)
-    for key, value in (("since", since), ("priority", priority), ("unit", unit),
+    for key, value in (("since", since), ("priority", priority), ("user-unit" if source == "User" else "unit", unit),
                        ("namespace", namespace), ("grep", search)):
         if value and (key != "priority" or value != "All") and (key != "namespace" or value != "Default"):
             cmd.append("--"+key+"="+value)
@@ -108,6 +141,10 @@ class App:
         self.since = tk.StringVar()
         self.priority = tk.StringVar(value="All")
         self.unit = tk.StringVar()
+        self.active_unit = ""
+        self.unit_cache = {}
+        self.unit_jobs = set()
+        self.unit_results = queue.Queue()
         self.namespace = tk.StringVar(value="Default")
         self.search = tk.StringVar()
         self.count = tk.StringVar(value="Last 1000")
@@ -121,16 +158,26 @@ class App:
                   ("Boot", self.boot, ["All", "0", "-1", "-2", "-3"], 6),
                   ("Since", self.since, None, 18),
                   ("Priority", self.priority, ["All", "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"], 9),
-                  ("Unit", self.unit, None, 20),
+                  ("Unit", self.unit, ["All"], 24),
                   ("Namespace", self.namespace, ["Default", "*"], 14),
                   ("Lines", self.count, self.line_choices, 13)]
         for i, (label, var, values, width) in enumerate(fields):
             ttk.Label(toolbar, text=label).grid(row=0, column=i, sticky="w", padx=3)
             widget = ttk.Combobox(toolbar, textvariable=var, values=values, width=width, state="readonly") if values else ttk.Entry(toolbar, textvariable=var, width=width)
+            if var is self.unit:
+                self.unit_menu = widget
+                widget.configure(state="normal", postcommand=self.update_unit_choices)
+                widget.bind("<KeyRelease>", self.filter_units)
+                widget.bind("<Return>", self.apply_unit)
+                widget.bind("<<ComboboxSelected>>", self.apply_unit)
+                widget.bind("<Button-1>", self.open_unit_field, add="+")
+                widget.bind("<Escape>", self.restore_unit)
             if var is self.namespace:
                 self.namespace_menu = widget
                 widget.configure(postcommand=self.refresh_namespaces)
-                widget.bind("<<ComboboxSelected>>", lambda e: self.refresh())
+                widget.bind("<<ComboboxSelected>>", lambda e: self.change_unit_context())
+            if var is self.source:
+                widget.bind("<<ComboboxSelected>>", lambda e: self.change_unit_context())
             if var is self.count:
                 self.lines_menu = widget
                 widget.bind("<<ComboboxSelected>>", self.select_lines)
@@ -178,7 +225,82 @@ class App:
         ttk.Label(root, textvariable=self.status, padding=8).pack(fill="x")
         self.apply_theme()
         root.after(100, self.poll)
+        self.load_units()
         self.refresh()
+
+    def unit_context(self):
+        return self.source.get(), self.namespace.get()
+
+    def load_units(self, force=False):
+        key = self.unit_context()
+        if key in self.unit_jobs or (key in self.unit_cache and not force):
+            return
+        self.unit_jobs.add(key)
+        def worker():
+            self.unit_results.put((key, discover_units(*key)))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def change_unit_context(self):
+        self.unit.set("")
+        self.active_unit = ""
+        self.load_units()
+        self.update_unit_choices()
+        self.request_refresh()
+
+    def request_refresh(self):
+        if self.busy:
+            self.pending_refresh = True
+        else:
+            self.refresh()
+
+    def matching_units(self):
+        needle = self.unit.get().strip().casefold()
+        names = self.unit_cache.get(self.unit_context(), [])
+        if not needle or needle == "all" or self.unit.get() == self.active_unit:
+            return names
+        return [name for name in names if needle in name.casefold()]
+
+    def update_unit_choices(self):
+        self.load_units()
+        self.unit_menu.configure(values=["All"] + self.matching_units())
+
+    def open_unit_field(self, event):
+        if self.unit_menu.identify(event.x, event.y) in ("textarea", "padding"):
+            self.update_unit_choices()
+            # Post the list from the editable area as well as the arrow.
+            self.root.after_idle(lambda: self.unit_menu.event_generate("<Down>"))
+
+    def filter_units(self, event):
+        if event.keysym in ("Return", "Escape", "Up", "Down", "Left", "Right", "Tab"):
+            return
+        self.update_unit_choices()
+
+    def restore_unit(self, event=None):
+        self.unit.set(self.active_unit)
+        self.update_unit_choices()
+        return "break"
+
+    def apply_unit(self, event=None):
+        value = self.unit.get().strip()
+        names = self.unit_cache.get(self.unit_context(), [])
+        if not value or value.casefold() == "all":
+            value = ""
+        elif value not in names and not any(ch in value for ch in "*?[]"):
+            matches = [name for name in names if value.casefold() in name.casefold()]
+            if len(matches) == 1:
+                value = matches[0]
+            elif len(matches) > 1:
+                self.update_unit_choices()
+                self.unit_menu.event_generate("<Down>")
+                self.status.set("Select a matching unit")
+                return "break"
+            elif "." not in value:
+                value = value + ".service"
+        self.active_unit = value
+        self.unit.set(value)
+        self.update_unit_choices()
+        self.request_refresh()
+        return "break"
 
     def select_lines(self, event=None):
         selection = self.count.get()
@@ -279,7 +401,7 @@ class App:
             self.status.set("Select a log file with Open log")
             return
         cmd = journal_command(source, self.boot.get(), self.since.get(), self.priority.get(),
-                              self.unit.get(), self.namespace.get(), search, count, first)
+                              self.active_unit, self.namespace.get(), search, count, first)
         self.busy = True
         self.status.set("Reading logs...")
         def worker():
@@ -291,6 +413,15 @@ class App:
         threading.Thread(target=worker, daemon=True).start()
 
     def poll(self):
+        while True:
+            try:
+                key, units = self.unit_results.get_nowait()
+            except queue.Empty:
+                break
+            self.unit_jobs.discard(key)
+            self.unit_cache[key] = units
+            if key == self.unit_context():
+                self.update_unit_choices()
         try:
             rows, error = self.results.get_nowait()
         except queue.Empty:
