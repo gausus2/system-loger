@@ -1,0 +1,141 @@
+"""Read-only journal statistics for the selected local or SSH host."""
+import json
+import queue
+import threading
+import tkinter as tk
+from tkinter import ttk
+from collections import Counter
+from . import Remote
+from .WarpJournal import effective_priority, message_text
+from .JournalUnitTypes import display_sender
+
+PERIODS = {"Last hour": "-1h", "Last 24 hours": "-24h", "Last 7 days": "-7d", "Current boot": None, "All retained": None}
+LEVELS = ("EMERG", "ALERT", "CRIT", "ERROR", "WARN", "NOTICE", "INFO", "DEBUG")
+
+def scan(connection, period, namespace):
+    cmd = ["journalctl", "--no-pager", "--all", "--output=json",
+           "--output-fields=PRIORITY,MESSAGE,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,_COMM"]
+    if PERIODS[period]:
+        cmd.append("--since=" + PERIODS[period])
+    elif period == "Current boot":
+        cmd.append("--boot=0")
+    if namespace != "Default":
+        cmd.append("--namespace=" + namespace)
+    result = Remote.run(connection, cmd, timeout=120)
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or "journalctl failed")
+    counts = Counter()
+    repeated = Counter()
+    senders = Counter()
+    skipped = 0
+    for line in result.stdout.splitlines():
+        try:
+            item = json.loads(line)
+            level = effective_priority(item)
+            counts[level] += 1
+            if level <= 4:
+                sender = display_sender(item)
+                msg = message_text(item.get("MESSAGE", ""))
+                repeated[(level, sender, msg)] += 1
+                senders[(level, sender)] += 1
+        except (ValueError, TypeError, KeyError):
+            skipped += 1
+    failed = Remote.run(connection, ["systemctl", "--failed", "--no-pager", "--plain", "--no-legend"], timeout=15)
+    return counts, repeated, senders, skipped, result.stderr.strip(), failed.stdout.strip() if failed.returncode == 0 else (failed.stderr.strip() or "Failed-unit check unavailable")
+
+class StatusWindow(tk.Toplevel):
+    def __init__(self, app):
+        super().__init__(app.root)
+        self.app = app
+        self.connection = app.connection
+        self.namespace = app.namespace.get()
+        self.title("System Status - " + app.connection_label.get())
+        self.geometry("1000x650")
+        self.minsize(600, 400)
+        self.results = queue.Queue()
+        self.period = tk.StringVar(value="Last 24 hours")
+        self.summary = tk.StringVar(value="Ready")
+        bar = ttk.Frame(self, padding=8)
+        bar.pack(fill="x")
+        ttk.Label(bar, text="Host: " + app.connection_label.get() + "   Namespace: " + self.namespace).pack(side="left")
+        self.run_button = ttk.Button(bar, text="Scan", command=self.start)
+        self.run_button.pack(side="right")
+        ttk.Combobox(bar, textvariable=self.period, values=list(PERIODS), state="readonly", width=18).pack(side="right", padx=6)
+        ttk.Label(self, textvariable=self.summary, padding=8).pack(fill="x")
+        frame = ttk.Frame(self, padding=8)
+        frame.pack(fill="both", expand=True)
+        self.view = tk.Text(frame, wrap="word", font=app.log_font, state="disabled")
+        scroll = ttk.Scrollbar(frame, command=self.view.yview)
+        self.view.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.view.pack(fill="both", expand=True)
+        bg, fg = ("#171a20", "#d9dce1") if app.dark else ("#ffffff", "#202020")
+        self.view.configure(background=bg, foreground=fg)
+        self.view.tag_configure("error", foreground="#ff8585" if app.dark else "#a00000")
+        self.view.tag_configure("warning", foreground="#e8c46d" if app.dark else "#805200")
+        self.view.bind("<Control-a>", self.select_all)
+        self.view.bind("<Control-c>", self.copy_selected)
+        ttk.Button(self, text="Copy all", command=lambda: app.clipboard(self.view.get("1.0", "end-1c"))).pack(anchor="e", padx=8, pady=6)
+        self.start()
+
+    def select_all(self, event=None):
+        self.view.tag_add("sel", "1.0", "end-1c")
+        return "break"
+
+    def copy_selected(self, event=None):
+        if self.view.tag_ranges("sel"):
+            self.app.clipboard(self.view.get("sel.first", "sel.last"))
+        return "break"
+
+    def start(self):
+        self.run_button.configure(state="disabled")
+        period = self.period.get()
+        self.summary.set("Scanning " + period + "...")
+        def worker():
+            try:
+                self.results.put((period, scan(self.connection, period, self.namespace), None))
+            except Exception as exc:
+                self.results.put((period, None, str(exc)))
+        threading.Thread(target=worker, daemon=True).start()
+        self.after(100, self.poll)
+
+    def poll(self):
+        try:
+            period, data, error = self.results.get_nowait()
+        except queue.Empty:
+            self.after(100, self.poll)
+            return
+        self.run_button.configure(state="normal")
+        self.view.configure(state="normal")
+        self.view.delete("1.0", "end")
+        def line(value="", tag=""):
+            self.view.insert("end", value + "\n", tag)
+        if error:
+            self.summary.set("Scan failed")
+            line(error, "error")
+        else:
+            counts, repeated, senders, skipped, notice, failed = data
+            errors = sum(counts[i] for i in range(4))
+            warnings = counts[4]
+            self.summary.set(f"{period} | {sum(counts.values())} entries | {errors} errors | {warnings} warnings")
+            line("JOURNAL PRIORITIES")
+            for i, name in enumerate(LEVELS):
+                line(f"{name:8} {counts[i]:>10,}", "error" if i <= 3 else "warning" if i == 4 else "")
+            line()
+            line("CURRENT FAILED SYSTEM UNITS")
+            line(failed or "No failed units reported.")
+            line()
+            line("TOP 20 SOURCES BY SEVERITY AND COUNT")
+            for (level, sender), count in senders.most_common(20):
+                line(f"{count:>8,}  {LEVELS[level]:6}  {sender}", "error" if level <= 3 else "warning")
+            line()
+            line("TOP 30 REPEATED ERROR / WARNING MESSAGES")
+            for (level, sender, msg), count in repeated.most_common(30):
+                line(f"{count:>8,}  {LEVELS[level]:6}  {sender}: {msg}", "error" if level <= 3 else "warning")
+            line()
+            line("Counts describe accessible journal entries, not unique faults or a health verdict.")
+            if skipped:
+                line(f"Skipped unreadable records: {skipped}", "warning")
+            if notice:
+                line(notice, "warning")
+        self.view.configure(state="disabled")
