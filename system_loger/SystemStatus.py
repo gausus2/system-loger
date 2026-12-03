@@ -7,7 +7,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk, simpledialog, messagebox
 from collections import Counter
-from . import Remote
+from . import Remote, JournalTimeline
 from .WarpJournal import effective_priority, message_text
 from .JournalUnitTypes import display_sender
 
@@ -39,29 +39,38 @@ def scan(connection, period, namespace, custom_since=None):
     repeated = Counter()
     senders = Counter()
     occurrences = {}
+    events = []
+    first_stamp = last_stamp = None
     skipped = 0
     for line in result.stdout.splitlines():
         try:
             item = json.loads(line)
             level = effective_priority(item)
             counts[level] += 1
+            try:
+                stamp = int(item['__REALTIME_TIMESTAMP'])
+                seconds = stamp / 1e6
+                datetime.datetime.fromtimestamp(seconds)
+                first_stamp = seconds if first_stamp is None else min(first_stamp, seconds)
+                last_stamp = seconds if last_stamp is None else max(last_stamp, seconds)
+            except (KeyError, ValueError, TypeError, OverflowError, OSError):
+                stamp = None
             if level <= 4:
                 sender = display_sender(item)
                 msg = message_text(item.get("MESSAGE", ""))
                 key = (level, sender, msg)
                 repeated[key] += 1
                 senders[(level, sender)] += 1
-                try:
-                    stamp = int(item["__REALTIME_TIMESTAMP"])
-                    datetime.datetime.fromtimestamp(stamp / 1e6)
-                except (KeyError, ValueError, TypeError, OverflowError, OSError):
+                if stamp is None:
                     continue
+                events.append((seconds, level, sender, msg))
                 first, last = occurrences.get(key, (stamp, stamp))
                 occurrences[key] = (min(first, stamp), max(last, stamp))
         except (ValueError, TypeError, KeyError):
             skipped += 1
     failed = Remote.run(connection, ["systemctl", "--failed", "--no-pager", "--plain", "--no-legend"], timeout=15)
-    return counts, repeated, senders, occurrences, skipped, result.stderr.strip(), failed.stdout.strip() if failed.returncode == 0 else (failed.stderr.strip() or "Failed-unit check unavailable")
+    timeline = JournalTimeline.build(events, first_stamp, last_stamp, since)
+    return counts, repeated, senders, occurrences, timeline, skipped, result.stderr.strip(), failed.stdout.strip() if failed.returncode == 0 else (failed.stderr.strip() or "Failed-unit check unavailable")
 
 class StatusWindow(tk.Toplevel):
     def __init__(self, app):
@@ -92,6 +101,8 @@ class StatusWindow(tk.Toplevel):
         ttk.Label(summary_bar, textvariable=self.summary).pack(side="left")
         ttk.Label(summary_bar, textvariable=self.error_summary, style="Error.TLabel").pack(side="left", padx=(8, 0))
         ttk.Label(summary_bar, textvariable=self.warning_summary, style="Warning.TLabel").pack(side="left", padx=(8, 0))
+        self.timeline = JournalTimeline.Timeline(self, app)
+        self.timeline.pack(fill="x")
         frame = ttk.Frame(self, padding=8)
         frame.pack(fill="both", expand=True)
         self.view = tk.Text(frame, wrap="word", font=app.log_font, state="disabled")
@@ -150,6 +161,7 @@ class StatusWindow(tk.Toplevel):
         self.period_menu.configure(state="disabled")
         period = self.period.get()
         custom_since = self.custom_since if period not in PERIODS else None
+        self.timeline.set_data(None)
         self.summary.set("Scanning " + period + "...")
         self.error_summary.set("")
         self.warning_summary.set("")
@@ -177,7 +189,8 @@ class StatusWindow(tk.Toplevel):
             self.summary.set("Scan failed")
             line(error, "error")
         else:
-            counts, repeated, senders, occurrences, skipped, notice, failed = data
+            counts, repeated, senders, occurrences, timeline, skipped, notice, failed = data
+            self.timeline.set_data(timeline)
             errors = sum(counts[i] for i in range(4))
             warnings = counts[4]
             self.summary.set(f"{period} | {sum(counts.values())} entries")
