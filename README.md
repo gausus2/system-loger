@@ -51,3 +51,7 @@ GPL-3.0. Original reused code remains subject to its existing copyright and lice
 After a System Status scan, click **AI Diagnostics**, review/edit the report, and explicitly confirm sending it to OpenAI. Results appear in the application. AI suggestions are never executed automatically. Report redaction is best-effort; manually remove any sensitive data before sending. The report contains summary statistics and selected messages, not the complete journal.
 
 Configure your own API key, model and response language under **Settings → AI Diagnostics**. The key is session-only by default; optional desktop keyring persistence requires `secret-tool` and a working Secret Service. `OPENAI_API_KEY` is also supported. No API key belongs in this repository. API usage is billed separately to each user's own OpenAI account. No API request is made without explicit confirmation. The core log viewer requires no API key or online AI service.
+
+### ChatGPT in your browser (no API key)
+
+In AI Diagnostics, review/edit the report and choose **Open ChatGPT (browser)**. The application copies the report and analysis instructions to your clipboard and opens ChatGPT. Paste and submit yourself. No API request is made, and no journal data is included in the browser URL. ChatGPT account limits apply. API analysis remains available separately.
