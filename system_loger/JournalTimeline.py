@@ -69,19 +69,20 @@ class Timeline(ttk.Frame):
         values = [(sum(v for (l, _, _), v in b.items() if l <= 3), sum(v for (l, _, _), v in b.items() if l == 4)) for b in bins]
         peak = max(1, max((e+y for e,y in values), default=0))
         scale = (bottom-top)/peak
-        dx = (right-left)/len(bins)
+        dx = (right-left)*step/(end-start)
         for fraction in (0, .5, 1):
             y = bottom-(bottom-top)*fraction
             c.create_line(left,y,right,y,fill="#777777",dash=(2,4))
             c.create_text(left-5,y,text=str(round(peak*fraction)),anchor="e",fill=self.fg)
         for i,(e,y) in enumerate(values):
             x = left+i*dx
+            width = min(dx, right-x)
             if e:
-                c.create_rectangle(x+1,bottom-e*scale,x+max(1,dx-1),bottom,fill=self.red,outline="")
+                c.create_rectangle(x+1,bottom-e*scale,x+max(0.5,width-1),bottom,fill=self.red,outline="")
             if y:
-                c.create_rectangle(x+1,bottom-(e+y)*scale,x+max(1,dx-1),bottom-e*scale,fill=self.yellow,outline="")
+                c.create_rectangle(x+1,bottom-(e+y)*scale,x+max(0.5,width-1),bottom-e*scale,fill=self.yellow,outline="")
             if i == self.selected:
-                c.create_rectangle(x,top,x+dx,bottom,outline=self.fg,width=2)
+                c.create_rectangle(x,top,x+width,bottom,outline=self.fg,width=2)
         for i in range(5):
             f=i/4
             stamp=start+(end-start)*f
@@ -96,7 +97,7 @@ class Timeline(ttk.Frame):
         if not (left <= event.x <= right and top <= event.y <= bottom):
             return
         start,end,step,bins=self.data
-        i=min(len(bins)-1,int((event.x-left)/(right-left)*len(bins)))
+        i=min(len(bins)-1,int((event.x-left)/(right-left)*(end-start)/step))
         self.selected=i
         self.draw()
         a=datetime.datetime.fromtimestamp(start+i*step).strftime("%Y-%m-%d %H:%M:%S")
