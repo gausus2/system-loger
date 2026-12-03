@@ -115,11 +115,15 @@ class Timeline(ttk.Frame):
         ttk.Label(win,text=self.hint.get(),padding=8).pack(fill="x")
         frame=ttk.Frame(win,padding=8)
         frame.pack(fill="both",expand=True)
-        view=tk.Text(frame,wrap="word",font=self.app.log_font,background=self.bg,foreground=self.fg)
-        scroll=ttk.Scrollbar(frame,command=view.yview)
-        scroll.pack(side="right",fill="y")
-        view.configure(yscrollcommand=scroll.set)
-        view.pack(fill="both",expand=True)
+        view=tk.Text(frame,wrap="none",font=self.app.log_font,background=self.bg,foreground=self.fg)
+        scroll = ttk.Scrollbar(frame, command=view.yview)
+        horizontal = ttk.Scrollbar(frame, orient="horizontal", command=view.xview)
+        view.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        view.grid(row=0, column=0, sticky="nsew")
+        scroll.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
         view.tag_configure("error",foreground=self.red)
         view.tag_configure("warning",foreground=self.yellow)
         targets = {}
@@ -127,7 +131,8 @@ class Timeline(ttk.Frame):
             key = (level, sender, msg)
             tag = "jump_" + str(number)
             targets[tag] = (firsts[i][key], level, sender, msg)
-            view.insert("end",f"{count:>6}  {'ERROR' if level<=3 else 'WARN'}  {sender}: {msg}\n", ("error" if level<=3 else "warning", tag))
+            display_msg = msg.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\r")
+            view.insert("end",f"{count:>6}  {'ERROR' if level<=3 else 'WARN'}  {sender}: {display_msg}\n", ("error" if level<=3 else "warning", tag))
         def jump(event):
             for tag in view.tag_names(view.index(f"@{event.x},{event.y}")):
                 if tag in targets:
