@@ -32,45 +32,45 @@ def scan(connection, period, namespace, custom_since=None):
         cmd.append("--boot=0")
     if namespace != "Default":
         cmd.append("--namespace=" + namespace)
-    result = Remote.run(connection, cmd, timeout=120)
-    if result.returncode:
-        raise RuntimeError(result.stderr.strip() or "journalctl failed")
     counts = Counter()
     repeated = Counter()
     senders = Counter()
     occurrences = {}
-    events = []
+    events = Counter()
+    canonical = {}
     first_stamp = last_stamp = None
     skipped = 0
-    for line in result.stdout.splitlines():
-        try:
-            item = json.loads(line)
-            level = effective_priority(item)
-            counts[level] += 1
+    with Remote.stream(connection, cmd, timeout=120) as (lines, state):
+        for line in lines:
             try:
-                stamp = int(item['__REALTIME_TIMESTAMP'])
-                seconds = stamp / 1e6
-                datetime.datetime.fromtimestamp(seconds)
-                first_stamp = seconds if first_stamp is None else min(first_stamp, seconds)
-                last_stamp = seconds if last_stamp is None else max(last_stamp, seconds)
-            except (KeyError, ValueError, TypeError, OverflowError, OSError):
-                stamp = None
-            if level <= 4:
-                sender = display_sender(item)
-                msg = message_text(item.get("MESSAGE", ""))
-                key = (level, sender, msg)
-                repeated[key] += 1
-                senders[(level, sender)] += 1
-                if stamp is None:
-                    continue
-                events.append((seconds, level, sender, msg))
-                first, last = occurrences.get(key, (stamp, stamp))
-                occurrences[key] = (min(first, stamp), max(last, stamp))
-        except (ValueError, TypeError, KeyError):
-            skipped += 1
+                item = json.loads(line)
+                level = effective_priority(item)
+                counts[level] += 1
+                try:
+                    stamp = int(item['__REALTIME_TIMESTAMP'])
+                    seconds = stamp / 1e6
+                    datetime.datetime.fromtimestamp(seconds)
+                    first_stamp = seconds if first_stamp is None else min(first_stamp, seconds)
+                    last_stamp = seconds if last_stamp is None else max(last_stamp, seconds)
+                except (KeyError, ValueError, TypeError, OverflowError, OSError):
+                    stamp = None
+                if level <= 4:
+                    sender = display_sender(item)
+                    msg = message_text(item.get("MESSAGE", ""))
+                    key = (level, sender, msg)
+                    key = canonical.setdefault(key, key)
+                    repeated[key] += 1
+                    senders[(level, sender)] += 1
+                    if stamp is None:
+                        continue
+                    events[(int(seconds), key)] += 1
+                    first, last = occurrences.get(key, (stamp, stamp))
+                    occurrences[key] = (min(first, stamp), max(last, stamp))
+            except (ValueError, TypeError, KeyError):
+                skipped += 1
     failed = Remote.run(connection, ["systemctl", "--failed", "--no-pager", "--plain", "--no-legend"], timeout=15)
-    timeline = JournalTimeline.build(events, first_stamp, last_stamp, since)
-    return counts, repeated, senders, occurrences, timeline, skipped, result.stderr.strip(), failed.stdout.strip() if failed.returncode == 0 else (failed.stderr.strip() or "Failed-unit check unavailable")
+    timeline = JournalTimeline.build(((stamp, *key, count) for (stamp, key), count in events.items()), first_stamp, last_stamp, since)
+    return counts, repeated, senders, occurrences, timeline, skipped, state["stderr"], failed.stdout.strip() if failed.returncode == 0 else (failed.stderr.strip() or "Failed-unit check unavailable")
 
 class StatusWindow(tk.Toplevel):
     def __init__(self, app):
