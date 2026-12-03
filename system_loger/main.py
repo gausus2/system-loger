@@ -41,17 +41,46 @@ def discover_namespaces():
     return sorted(found, key=str.casefold)
 
 
-def discover_units(source, namespace, connection=None):
+def discover_users(connection, namespace="Default"):
+    """Account names plus numeric UIDs present in accessible journal records."""
+    users = {}
+    commands = [["getent", "passwd"], ["loginctl", "list-users", "--no-legend", "--no-pager"]]
+    journal = ["journalctl", "--no-pager", "--quiet", "--field=_UID"]
+    if namespace != "Default":
+        journal.append("--namespace=" + namespace)
+    commands.append(journal)
+    for index, cmd in enumerate(commands):
+        try:
+            result = Remote.run(connection, cmd, timeout=12 if connection else 5)
+            if result.returncode:
+                continue
+            for line in result.stdout.splitlines():
+                if index == 0:
+                    parts = line.split(":")
+                    if len(parts) >= 3 and parts[2].isdigit():
+                        users[int(parts[2])] = parts[0]
+                elif index == 1:
+                    parts = line.split()
+                    if len(parts) >= 2 and parts[0].isdigit():
+                        users.setdefault(int(parts[0]), parts[1])
+                elif line.strip().isdigit():
+                    users.setdefault(int(line.strip()), "UID")
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+    return dict(sorted(users.items()))
+
+
+def discover_units(source, namespace, connection=None, user_uid=None):
     """Combine installed, loaded and historical journal unit names."""
     found = {}
     if source == "File":
         return {}
     manager = ["systemctl", "--full"] + (["--user"] if source == "User" else [])
     journal = ["journalctl", "--no-pager", "--quiet"]
-    if source == "User":
-        journal.append("--user")
-    else:
+    if source != "User":
         journal.append("--system")
+    elif user_uid is not None:
+        journal.append("_UID=" + str(user_uid))
     if namespace != "Default":
         journal.append("--namespace=" + namespace)
     commands = [
@@ -59,6 +88,8 @@ def discover_units(source, namespace, connection=None):
         manager + ["list-units", "--all", "--plain", "--no-legend", "--no-pager"],
     ]
     fields = ("_SYSTEMD_USER_UNIT", "USER_UNIT") if source == "User" else ("_SYSTEMD_UNIT", "UNIT", "OBJECT_SYSTEMD_UNIT")
+    if source == "User":
+        commands = []  # Do not query the SSH login user manager for another UID.
     commands += [journal + ["--field=" + field] for field in fields]
     for cmd in commands:
         try:
@@ -79,7 +110,7 @@ def discover_units(source, namespace, connection=None):
     return dict(sorted(found.items(), key=lambda item: (not item[0].endswith(".service"), item[0].casefold())))
 
 
-def journal_command(source, boot, since, priority, unit, namespace, search, count, first=False, until="", file_path=None):
+def journal_command(source, boot, since, priority, unit, namespace, search, count, first=False, until="", file_path=None, user_uid=None):
     cmd = ["journalctl", "--no-pager", "--all", "--output=json"]
     if count is not None:
         cmd.append("--lines=" + ("+" if first else "") + str(count))
@@ -90,9 +121,7 @@ def journal_command(source, boot, since, priority, unit, namespace, search, coun
         namespace = "Default"
     elif source == "Kernel":
         cmd.append("--dmesg")
-    elif source == "User":
-        cmd.append("--user")
-    else:
+    elif source != "User":
         cmd.append("--system")
     if boot != "All":
         cmd.append("--boot="+boot)
@@ -102,7 +131,12 @@ def journal_command(source, boot, since, priority, unit, namespace, search, coun
             cmd.append("--"+key+"="+value)
     for name in ([unit] if isinstance(unit, str) else unit):
         if name:
-            cmd.append(("--user-unit=" if source == "User" else "--unit=") + name)
+            if source == "User":
+                cmd.append("_SYSTEMD_USER_UNIT=" + name)
+            else:
+                cmd.append("--unit=" + name)
+    if source == "User" and user_uid is not None:
+        cmd.append("_UID=" + str(user_uid))
     return cmd
 
 def read_journal(cmd, connection=None):
@@ -343,6 +377,10 @@ class App:
         self.live = False
         self.live_job = None
         self.source = tk.StringVar(value="System")
+        self.user_choice = tk.StringVar(value="All users")
+        self.user_map = {}
+        self.user_results = queue.Queue()
+        self.user_jobs = set()
         self.boot = tk.StringVar(value="0")
         self.since = tk.StringVar(value="All")
         self.since_value = ""
@@ -407,6 +445,11 @@ class App:
                 self.lines_menu = widget
                 widget.bind("<<ComboboxSelected>>", self.select_lines)
             widget.grid(row=row + 1, column=column, columnspan=span, sticky="ew", padx=3)
+        self.user_row = ttk.Frame(toolbar)
+        ttk.Label(self.user_row, text="User").pack(side="left", padx=3)
+        self.user_menu = ttk.Combobox(self.user_row, textvariable=self.user_choice, values=["All users"], state="readonly", width=32, postcommand=self.load_users)
+        self.user_menu.pack(side="left", fill="x", expand=True, padx=3)
+        self.user_menu.bind("<<ComboboxSelected>>", lambda e: self.change_unit_context())
         toolbar.columnconfigure(2, weight=1)
         bar = ttk.Frame(root, padding=(8, 0, 8, 8))
         bar.pack(fill="x")
@@ -504,6 +547,10 @@ class App:
         self.remote_namespaces = []
         self.connection_label.set(connection[0] + (":" + str(connection[1]) if connection[1] else "") if connection else "Local")
         self.source.set("System")
+        self.user_choice.set("All users")
+        self.user_map = {}
+        self.user_menu.configure(values=["All users"])
+        self.user_row.grid_remove()
         self.namespace.set("Default")
         self.active_units = []
         self.unit.set("All units")
@@ -523,8 +570,20 @@ class App:
             threading.Thread(target=worker, daemon=True).start()
         self.request_refresh()
 
+    def selected_uid(self):
+        return self.user_map.get(self.user_choice.get()) if self.source.get() == "User" else None
+
+    def load_users(self):
+        key = (self.connection_generation, self.connection, self.namespace.get())
+        if key in self.user_jobs:
+            return
+        self.user_jobs.add(key)
+        def worker():
+            self.user_results.put((key, discover_users(key[1], key[2])))
+        threading.Thread(target=worker, daemon=True).start()
+
     def unit_context(self):
-        return self.source.get(), self.namespace.get(), self.connection
+        return self.source.get(), self.namespace.get(), self.connection, self.selected_uid()
 
     def load_units(self, force=False):
         key = self.unit_context()
@@ -536,6 +595,11 @@ class App:
         threading.Thread(target=worker, daemon=True).start()
 
     def change_unit_context(self):
+        if self.source.get() == "User":
+            self.user_row.grid(row=4, column=0, columnspan=6, sticky="ew", pady=(4, 0))
+            self.load_users()
+        else:
+            self.user_row.grid_remove()
         self.unit.set("All units")
         self.active_units = []
         self.load_units()
@@ -745,6 +809,7 @@ class App:
         if path:
             self.path = path
             self.source.set("File")
+            self.user_row.grid_remove()
             self.active_units = []
             self.unit.set("All units")
             self.boot.set("All")
@@ -767,7 +832,7 @@ class App:
             return
         cmd = journal_command(source, self.boot.get(), self.since_value, self.priority.get(),
                               tuple(self.active_units), self.namespace.get(), search, count, first, self.until_value,
-                              file_path=path if source == "File" else None)
+                              file_path=path if source == "File" else None, user_uid=self.selected_uid())
         self.busy = True
         self.status.set("Reading logs...")
         def worker():
@@ -779,6 +844,19 @@ class App:
         threading.Thread(target=worker, daemon=True).start()
 
     def poll(self):
+        while True:
+            try:
+                key, users = self.user_results.get_nowait()
+            except queue.Empty:
+                break
+            self.user_jobs.discard(key)
+            if key != (self.connection_generation, self.connection, self.namespace.get()):
+                continue
+            old_uid = self.selected_uid()
+            self.user_map = {f"{name} ({uid})": uid for uid, name in users.items()}
+            self.user_menu.configure(values=["All users"] + list(self.user_map))
+            if old_uid is not None:
+                self.user_choice.set(next((label for label, uid in self.user_map.items() if uid == old_uid), "All users"))
         while True:
             try:
                 generation, connection, names, error = self.connection_results.get_nowait()
