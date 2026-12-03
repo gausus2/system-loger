@@ -2,6 +2,9 @@
 import re
 import shlex
 import subprocess
+import tempfile
+import threading
+from contextlib import contextmanager
 
 def target(host, port):
     host = host.strip()
@@ -25,6 +28,41 @@ def command(connection, argv):
 def run(connection, argv, timeout=30):
     return subprocess.run(command(connection, argv), capture_output=True, text=True,
                           errors="replace", timeout=timeout)
+
+@contextmanager
+def stream(connection, argv, timeout=120):
+    """Yield stdout lines without buffering the journal or blocking on stderr."""
+    cmd = command(connection, argv)
+    with tempfile.TemporaryFile() as stderr:
+        process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=stderr,
+                                   text=True, errors="replace")
+        expired = threading.Event()
+        def stop():
+            if process.poll() is None:
+                expired.set()
+                process.kill()
+        timer = threading.Timer(timeout, stop)
+        timer.daemon = True
+        timer.start()
+        try:
+            state = {}
+            yield process.stdout, state
+            rc = process.wait()
+            if expired.is_set():
+                raise subprocess.TimeoutExpired(cmd, timeout)
+            stderr.seek(0)
+            notice = stderr.read(65536).decode("utf-8", errors="replace").strip()
+            state["stderr"] = notice
+            state["returncode"] = rc
+            if rc and not (rc == 1 and any(a.startswith("--grep=") for a in argv) and not notice):
+                raise RuntimeError(notice or f"Command failed (exit {rc})")
+        finally:
+            timer.cancel()
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            process.stdout.close()
+
 
 def namespaces(connection):
     script = 'for p in /var/log/journal/*.* /run/log/journal/*.*; do if test -d "$p"; then printf "%s\\n" "${p##*/}"; fi; done'
