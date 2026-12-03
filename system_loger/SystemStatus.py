@@ -1,4 +1,5 @@
 """Read-only journal statistics for the selected local or SSH host."""
+import datetime
 import json
 import queue
 import threading
@@ -11,6 +12,14 @@ from .JournalUnitTypes import display_sender
 
 PERIODS = {"Last hour": "-1h", "Last 24 hours": "-24h", "Last 7 days": "-7d", "Current boot": None, "All retained": None}
 LEVELS = ("EMERG", "ALERT", "CRIT", "ERROR", "WARN", "NOTICE", "INFO", "DEBUG")
+
+def format_occurrence(bounds):
+    """Show a single timestamp or the first/last occurrence in viewer local time."""
+    if not bounds:
+        return "Time unavailable"
+    first, last = (datetime.datetime.fromtimestamp(value / 1e6).strftime("%Y-%m-%d %H:%M:%S") for value in bounds)
+    return first if first == last else f"First: {first} | Last: {last}"
+
 
 def scan(connection, period, namespace):
     cmd = ["journalctl", "--no-pager", "--all", "--output=json",
@@ -27,6 +36,7 @@ def scan(connection, period, namespace):
     counts = Counter()
     repeated = Counter()
     senders = Counter()
+    occurrences = {}
     skipped = 0
     for line in result.stdout.splitlines():
         try:
@@ -36,12 +46,20 @@ def scan(connection, period, namespace):
             if level <= 4:
                 sender = display_sender(item)
                 msg = message_text(item.get("MESSAGE", ""))
-                repeated[(level, sender, msg)] += 1
+                key = (level, sender, msg)
+                repeated[key] += 1
                 senders[(level, sender)] += 1
+                try:
+                    stamp = int(item["__REALTIME_TIMESTAMP"])
+                    datetime.datetime.fromtimestamp(stamp / 1e6)
+                except (KeyError, ValueError, TypeError, OverflowError, OSError):
+                    continue
+                first, last = occurrences.get(key, (stamp, stamp))
+                occurrences[key] = (min(first, stamp), max(last, stamp))
         except (ValueError, TypeError, KeyError):
             skipped += 1
     failed = Remote.run(connection, ["systemctl", "--failed", "--no-pager", "--plain", "--no-legend"], timeout=15)
-    return counts, repeated, senders, skipped, result.stderr.strip(), failed.stdout.strip() if failed.returncode == 0 else (failed.stderr.strip() or "Failed-unit check unavailable")
+    return counts, repeated, senders, occurrences, skipped, result.stderr.strip(), failed.stdout.strip() if failed.returncode == 0 else (failed.stderr.strip() or "Failed-unit check unavailable")
 
 class StatusWindow(tk.Toplevel):
     def __init__(self, app):
@@ -122,7 +140,7 @@ class StatusWindow(tk.Toplevel):
             self.summary.set("Scan failed")
             line(error, "error")
         else:
-            counts, repeated, senders, skipped, notice, failed = data
+            counts, repeated, senders, occurrences, skipped, notice, failed = data
             errors = sum(counts[i] for i in range(4))
             warnings = counts[4]
             self.summary.set(f"{period} | {sum(counts.values())} entries")
@@ -139,9 +157,10 @@ class StatusWindow(tk.Toplevel):
             for (level, sender), count in senders.most_common(20):
                 line(f"{count:>8,}  {LEVELS[level]:6}  {sender}", "error" if level <= 3 else "warning")
             line()
-            line("TOP 30 REPEATED ERROR / WARNING MESSAGES")
+            line("TOP 30 REPEATED ERROR / WARNING MESSAGES (local time)")
             for (level, sender, msg), count in repeated.most_common(30):
                 line(f"{count:>8,}  {LEVELS[level]:6}  {sender}: {msg}", "error" if level <= 3 else "warning")
+                line(" " * 18 + format_occurrence(occurrences.get((level, sender, msg))))
             line()
             line("Counts describe accessible journal entries, not unique faults or a health verdict.")
             if skipped:
