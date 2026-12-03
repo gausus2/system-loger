@@ -12,7 +12,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from .JournalUnitTypes import display_sender
 from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
-from . import LnavColors, Appearance, Remote, SystemStatus
+from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
 LEVELS = ("EMERG", "ALERT", "CRIT", "ERROR", "WARN", "NOTICE", "INFO", "DEBUG")
 
@@ -811,8 +811,9 @@ class App:
                 messagebox.showerror("Settings", str(exc), parent=dialog)
                 return
             dialog.destroy()
-        ttk.Button(frame, text="Cancel", command=dialog.destroy).grid(row=2, column=0, pady=8)
-        ttk.Button(frame, text="Apply", command=apply).grid(row=2, column=1, pady=8)
+        ttk.Button(frame, text="AI Diagnostics...", command=lambda: AIDiagnostics.save_settings(dialog, self)).grid(row=2, column=0, columnspan=2, pady=8)
+        ttk.Button(frame, text="Cancel", command=dialog.destroy).grid(row=3, column=0, pady=8)
+        ttk.Button(frame, text="Apply", command=apply).grid(row=3, column=1, pady=8)
         dialog.grab_set()
 
     def theme(self):
