@@ -125,5 +125,13 @@ class Timeline(ttk.Frame):
         def select_all(event):
             view.tag_add("sel","1.0","end-1c")
             return "break"
+        for key in ("plus", "equal", "KP_Add"):
+            win.bind("<Control-" + key + ">", lambda e: self.app.zoom(1))
+        for key in ("minus", "KP_Subtract"):
+            win.bind("<Control-" + key + ">", lambda e: self.app.zoom(-1))
+        win.bind("<Control-0>", lambda e: self.app.zoom(0))
+        view.bind("<Control-Button-4>", lambda e: self.app.zoom(1))
+        view.bind("<Control-Button-5>", lambda e: self.app.zoom(-1))
+        view.bind("<Control-MouseWheel>", self.app.zoom_wheel)
         view.bind("<Control-a>",select_all)
         ttk.Button(win,text="Copy all",command=lambda:self.app.clipboard(view.get("1.0","end-1c"))).pack(anchor="e",padx=8,pady=6)
