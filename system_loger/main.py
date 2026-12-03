@@ -12,7 +12,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from .JournalUnitTypes import display_sender
 from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
-from . import LnavColors, Appearance, Remote
+from . import LnavColors, Appearance, Remote, SystemStatus
 
 LEVELS = ("EMERG", "ALERT", "CRIT", "ERROR", "WARN", "NOTICE", "INFO", "DEBUG")
 
@@ -513,6 +513,11 @@ class App:
         footer = ttk.Frame(root, padding=4)
         footer.pack(fill="x")
         ttk.Button(footer, text="Settings", command=self.open_settings).pack(side="right")
+        ttk.Button(footer, text="System Status", command=lambda: SystemStatus.StatusWindow(self)).pack(side="right", padx=4)
+        self.error_count = tk.StringVar(value="Errors: —")
+        self.warning_count = tk.StringVar(value="Warnings: —")
+        ttk.Label(footer, textvariable=self.warning_count, padding=4).pack(side="right")
+        ttk.Label(footer, textvariable=self.error_count, padding=4).pack(side="right")
         ttk.Label(footer, textvariable=self.status, padding=4).pack(side="left", fill="x", expand=True)
         self.gui_theme.apply(self.gui_mode.get(), self.system_dark)
         self.apply_theme()
@@ -855,6 +860,8 @@ class App:
         user_names = {str(uid): label.rsplit(" (", 1)[0] for label, uid in self.user_map.items() if not label.startswith("UID (")}
         self.busy = True
         self.status.set("Reading logs...")
+        self.error_count.set("Errors: —")
+        self.warning_count.set("Warnings: —")
         def worker():
             try:
                 rows = read_file(path, count, search, first, cmd) if source == "File" else read_journal(cmd, connection, show_user, user_names)
@@ -929,7 +936,9 @@ class App:
                         self.view.tag_add("syntax_" + style, f"{start}+{a}c", f"{start}+{b}c")
                 self.view.configure(state="disabled")
                 self.view.see("1.0" if self.count.get().startswith("First ") or self.count.get() == "All" else "end")
-                self.status.set(f"{len(rows)} entries")
+                self.status.set(f"{len(rows)} entries shown")
+                self.error_count.set(f"Errors: {sum(tag == 'error' for _, tag in rows)}")
+                self.warning_count.set(f"Warnings: {sum(tag == 'warning' for _, tag in rows)}")
             if self.pending_refresh:
                 self.pending_refresh = False
                 self.refresh()
