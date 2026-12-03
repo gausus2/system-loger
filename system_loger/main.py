@@ -12,7 +12,7 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from .JournalUnitTypes import display_sender
 from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
-from . import LnavColors, Appearance
+from . import LnavColors, Appearance, Remote
 
 LEVELS = ("EMERG", "ALERT", "CRIT", "ERROR", "WARN", "NOTICE", "INFO", "DEBUG")
 
@@ -41,7 +41,7 @@ def discover_namespaces():
     return sorted(found, key=str.casefold)
 
 
-def discover_units(source, namespace):
+def discover_units(source, namespace, connection=None):
     """Combine installed, loaded and historical journal unit names."""
     found = {}
     if source == "File":
@@ -62,7 +62,7 @@ def discover_units(source, namespace):
     commands += [journal + ["--field=" + field] for field in fields]
     for cmd in commands:
         try:
-            run = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=5)
+            run = Remote.run(connection, cmd, timeout=12 if connection else 5)
             if run.returncode:
                 continue
             for line in run.stdout.splitlines():
@@ -105,8 +105,8 @@ def journal_command(source, boot, since, priority, unit, namespace, search, coun
             cmd.append(("--user-unit=" if source == "User" else "--unit=") + name)
     return cmd
 
-def read_journal(cmd):
-    run = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=30)
+def read_journal(cmd, connection=None):
+    run = Remote.run(connection, cmd, timeout=60 if connection else 30)
     if run.returncode and not (run.returncode == 1 and not run.stderr.strip()):
         raise RuntimeError(run.stderr.strip() or "journalctl failed")
     rows = []
@@ -327,6 +327,12 @@ class App:
         self.busy = False
         self.pending_refresh = False
         self.path = None
+        self.connection = None
+        self.connection_results = queue.Queue()
+        self.remote_namespaces = []
+        self.connection_label = tk.StringVar(value="Local")
+        self.connection_pending = False
+        self.connection_generation = 0
         config = Appearance.load()
         self.theme_mode = tk.StringVar(value=config["log"])
         self.gui_mode = tk.StringVar(value=config["gui"])
@@ -361,6 +367,12 @@ class App:
                              "Last 10", "Last 100", "Last 1000", "Custom..."]
         self.previous_count = "All"
         self.status = tk.StringVar(value="Ready")
+        hostbar = ttk.Frame(root, padding=(8, 5, 8, 0))
+        hostbar.pack(fill="x")
+        ttk.Label(hostbar, text="Host:").pack(side="left")
+        ttk.Label(hostbar, textvariable=self.connection_label).pack(side="left", padx=6)
+        ttk.Button(hostbar, text="SSH...", command=self.open_connection).pack(side="right")
+        ttk.Button(hostbar, text="Local", command=lambda: self.set_connection(None)).pack(side="right", padx=4)
         toolbar = ttk.Frame(root, padding=8)
         toolbar.pack(fill="x")
         fields = [("Source", self.source, ["System", "Kernel", "User", "File"], 10),
@@ -447,8 +459,72 @@ class App:
         self.load_units()
         self.refresh()
 
+    def open_connection(self):
+        if self.connection_pending:
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("SSH connection")
+        dialog.transient(self.root)
+        frame = ttk.Frame(dialog, padding=12)
+        frame.pack(fill="both", expand=True)
+        host = tk.StringVar(value=self.connection[0] if self.connection else "")
+        port = tk.StringVar(value=str(self.connection[1] or "") if self.connection else "")
+        for row, (label, value) in enumerate((("Host / user@host", host), ("Port (optional)", port))):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", pady=4)
+            ttk.Entry(frame, textvariable=value, width=32).grid(row=row, column=1, padx=5)
+        ttk.Label(frame, text="Uses SSH keys / agent and known_hosts.").grid(row=2, column=0, columnspan=2, pady=6)
+        def connect():
+            try:
+                connection = Remote.target(host.get(), port.get())
+            except ValueError as exc:
+                messagebox.showerror("SSH", str(exc), parent=dialog)
+                return
+            dialog.destroy()
+            self.connection_pending = True
+            generation = self.connection_generation
+            self.status.set("Connecting to " + connection[0] + "...")
+            def worker():
+                try:
+                    result = Remote.run(connection, ["journalctl", "--version"], timeout=15)
+                    if result.returncode:
+                        raise RuntimeError(result.stderr.strip() or "SSH or journalctl failed")
+                    self.connection_results.put((generation, connection, [], None))
+                except Exception as exc:
+                    self.connection_results.put((generation, connection, [], str(exc)))
+            threading.Thread(target=worker, daemon=True).start()
+        ttk.Button(frame, text="Connect", command=connect).grid(row=3, column=1, sticky="e")
+        ttk.Button(frame, text="Cancel", command=dialog.destroy).grid(row=3, column=0)
+        dialog.grab_set()
+
+    def set_connection(self, connection):
+        self.connection_generation += 1
+        if self.live:
+            self.toggle_live()
+        self.connection = connection
+        self.remote_namespaces = []
+        self.connection_label.set(connection[0] + (":" + str(connection[1]) if connection[1] else "") if connection else "Local")
+        self.source.set("System")
+        self.namespace.set("Default")
+        self.active_units = []
+        self.unit.set("All units")
+        self.unit_cache.clear()
+        self.view.configure(state="normal")
+        self.view.delete("1.0", "end")
+        self.view.configure(state="disabled")
+        self.load_units(force=True)
+        if connection:
+            generation = self.connection_generation
+            def worker():
+                try:
+                    names = Remote.namespaces(connection)
+                except Exception:
+                    names = []
+                self.connection_results.put((generation, connection, names, "namespaces"))
+            threading.Thread(target=worker, daemon=True).start()
+        self.request_refresh()
+
     def unit_context(self):
-        return self.source.get(), self.namespace.get()
+        return self.source.get(), self.namespace.get(), self.connection
 
     def load_units(self, force=False):
         key = self.unit_context()
@@ -573,7 +649,8 @@ class App:
             self.refresh()
 
     def refresh_namespaces(self):
-        self.namespace_menu.configure(values=["Default", "*"] + discover_namespaces())
+        names = self.remote_namespaces if self.connection else discover_namespaces()
+        self.namespace_menu.configure(values=["Default", "*"] + names)
 
     def zoom(self, step):
         size = abs(self.log_font.cget("size"))
@@ -661,6 +738,9 @@ class App:
         self.apply_theme()
 
     def open_file(self):
+        if self.connection:
+            messagebox.showinfo("Open log", "File browsing is local only. Select Local first.", parent=self.root)
+            return
         path = filedialog.askopenfilename(initialdir="/var/log")
         if path:
             self.path = path
@@ -674,6 +754,11 @@ class App:
         if self.busy:
             return
         source, path, search = self.source.get(), self.path, self.search.get()
+        connection = self.connection
+        generation = self.connection_generation
+        if connection and source == "File":
+            self.status.set("Remote file browsing is not supported yet")
+            return
         selection = self.count.get()
         first = selection.startswith("First ")
         count = None if selection == "All" else int(selection.split()[-1])
@@ -687,13 +772,29 @@ class App:
         self.status.set("Reading logs...")
         def worker():
             try:
-                rows = read_file(path, count, search, first, cmd) if source == "File" else read_journal(cmd)
-                self.results.put((rows, None))
+                rows = read_file(path, count, search, first, cmd) if source == "File" else read_journal(cmd, connection)
+                self.results.put((generation, rows, None))
             except Exception as exc:
-                self.results.put(([], str(exc)))
+                self.results.put((generation, [], str(exc)))
         threading.Thread(target=worker, daemon=True).start()
 
     def poll(self):
+        while True:
+            try:
+                generation, connection, names, error = self.connection_results.get_nowait()
+            except queue.Empty:
+                break
+            if error != "namespaces":
+                self.connection_pending = False
+            if generation != self.connection_generation:
+                continue
+            if error == "namespaces":
+                self.remote_namespaces = names
+            elif error:
+                self.status.set(error)
+                messagebox.showerror("SSH connection", error, parent=self.root)
+            else:
+                self.set_connection(connection)
         while True:
             try:
                 key, units = self.unit_results.get_nowait()
@@ -704,11 +805,16 @@ class App:
             if key == self.unit_context() and self.unit_dialog is not None:
                 self.unit_dialog.render()
         try:
-            rows, error = self.results.get_nowait()
+            generation, rows, error = self.results.get_nowait()
         except queue.Empty:
             pass
         else:
             self.busy = False
+            if generation != self.connection_generation:
+                self.pending_refresh = False
+                self.refresh()
+                self.root.after(100, self.poll)
+                return
             if error:
                 self.view.configure(state="normal")
                 self.view.delete("1.0", "end")
