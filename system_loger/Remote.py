@@ -16,7 +16,7 @@ def command(connection, argv):
     if connection is None:
         return list(argv)
     host, port = connection
-    cmd = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+    cmd = ["ssh", "-T", "-o", "BatchMode=yes", 
            "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]
     if port is not None:
         cmd += ["-p", str(port)]
