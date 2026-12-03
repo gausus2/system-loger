@@ -153,24 +153,22 @@ def read_journal(cmd, connection=None, show_user=False, user_names=None):
                         user_names[parts[2]] = parts[0]
         except (OSError, subprocess.TimeoutExpired):
             pass
-    run = Remote.run(connection, cmd, timeout=60 if connection else 30)
-    if run.returncode and not (run.returncode == 1 and not run.stderr.strip()):
-        raise RuntimeError(run.stderr.strip() or "journalctl failed")
     rows = []
-    for line in run.stdout.splitlines():
-        try:
-            item = json.loads(line)
-            stamp = datetime.datetime.fromtimestamp(int(item["__REALTIME_TIMESTAMP"])/1e6).strftime("%Y-%m-%d %H:%M:%S")
-            level = effective_priority(item)
-            msg = message_text(item.get("MESSAGE", ""))
-            user_prefix = ""
-            if show_user:
-                uid = str(item.get("_UID", "?"))
-                name = user_names.get(uid)
-                user_prefix = f"[{name or ('UID ' + uid)}]  "
-            rows.append((f"{stamp}  {LEVELS[level]:6}  {user_prefix}{display_sender(item)}: {msg}", "error" if level <= 3 else "warning" if level == 4 else "normal"))
-        except (ValueError, KeyError, TypeError, OverflowError, OSError):
-            continue
+    with Remote.stream(connection, cmd, timeout=60 if connection else 30) as (lines, state):
+        for line in lines:
+            try:
+                item = json.loads(line)
+                stamp = datetime.datetime.fromtimestamp(int(item["__REALTIME_TIMESTAMP"])/1e6).strftime("%Y-%m-%d %H:%M:%S")
+                level = effective_priority(item)
+                msg = message_text(item.get("MESSAGE", ""))
+                user_prefix = ""
+                if show_user:
+                    uid = str(item.get("_UID", "?"))
+                    name = user_names.get(uid)
+                    user_prefix = f"[{name or ('UID ' + uid)}]  "
+                rows.append((f"{stamp}  {LEVELS[level]:6}  {user_prefix}{display_sender(item)}: {msg}", "error" if level <= 3 else "warning" if level == 4 else "normal"))
+            except (ValueError, KeyError, TypeError, OverflowError, OSError):
+                continue
     if "--reverse" in cmd:
         rows.reverse()
     return rows
@@ -865,7 +863,8 @@ class App:
         def worker():
             try:
                 rows = read_file(path, count, search, first, cmd) if source == "File" else read_journal(cmd, connection, show_user, user_names)
-                self.results.put((generation, rows, None))
+                prepared = [(line, tag, tuple(LnavColors.spans(line))) for line, tag in rows]
+                self.results.put((generation, prepared, None))
             except Exception as exc:
                 self.results.put((generation, [], str(exc)))
         threading.Thread(target=worker, daemon=True).start()
@@ -914,13 +913,14 @@ class App:
         except queue.Empty:
             pass
         else:
-            self.busy = False
             if generation != self.connection_generation:
+                self.busy = False
                 self.pending_refresh = False
                 self.refresh()
                 self.root.after(100, self.poll)
                 return
             if error:
+                self.busy = False
                 self.view.configure(state="normal")
                 self.view.delete("1.0", "end")
                 self.view.insert("end", error, "error")
@@ -929,20 +929,50 @@ class App:
             else:
                 self.view.configure(state="normal")
                 self.view.delete("1.0", "end")
-                for line, tag in rows:
-                    start = self.view.index("end-1c")
-                    self.view.insert("end", line+"\n", tag)
-                    for a, b, style in LnavColors.spans(line):
-                        self.view.tag_add("syntax_" + style, f"{start}+{a}c", f"{start}+{b}c")
                 self.view.configure(state="disabled")
-                self.view.see("1.0" if self.count.get().startswith("First ") or self.count.get() == "All" else "end")
-                self.status.set(f"{len(rows)} entries shown")
-                self.error_count.set(f"Errors: {sum(tag == 'error' for _, tag in rows)}")
-                self.warning_count.set(f"Warnings: {sum(tag == 'warning' for _, tag in rows)}")
+                self.status.set(f"Rendering {len(rows)} entries...")
+                self.render_rows(rows, generation)
+                self.root.after(100, self.poll)
+                return
             if self.pending_refresh:
                 self.pending_refresh = False
                 self.refresh()
         self.root.after(100, self.poll)
+
+    def render_rows(self, rows, generation, offset=0, errors=0, warnings=0):
+        """Render short batches, yielding to Tk between them."""
+        if generation != self.connection_generation:
+            self.busy = False
+            self.pending_refresh = False
+            self.refresh()
+            return
+        import time
+        deadline = time.monotonic() + .015
+        self.view.configure(state="normal")
+        while offset < len(rows):
+            line, tag, spans = rows[offset]
+            start = self.view.index("end-1c")
+            self.view.insert("end", line+"\n", tag)
+            for a, b, style in spans:
+                self.view.tag_add("syntax_" + style, f"{start}+{a}c", f"{start}+{b}c")
+            errors += tag == "error"
+            warnings += tag == "warning"
+            offset += 1
+            if time.monotonic() >= deadline:
+                break
+        self.view.configure(state="disabled")
+        if offset < len(rows):
+            self.status.set(f"Rendering {offset}/{len(rows)} entries...")
+            self.root.after(5, lambda: self.render_rows(rows, generation, offset, errors, warnings))
+            return
+        self.view.see("1.0" if self.count.get().startswith("First ") or self.count.get() == "All" else "end")
+        self.status.set(f"{len(rows)} entries shown")
+        self.error_count.set(f"Errors: {errors}")
+        self.warning_count.set(f"Warnings: {warnings}")
+        self.busy = False
+        if self.pending_refresh:
+            self.pending_refresh = False
+            self.refresh()
 
     def toggle_live(self):
         if not self.live and self.count.get() == "All":
