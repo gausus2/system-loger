@@ -856,6 +856,7 @@ class App:
                               file_path=path if source == "File" else None, user_uid=self.selected_uid())
         show_user = source == "User" and self.selected_uid() is None
         user_names = {str(uid): label.rsplit(" (", 1)[0] for label, uid in self.user_map.items() if not label.startswith("UID (")}
+        self.display_context = (connection, self.namespace.get(), source)
         self.busy = True
         self.status.set("Reading logs...")
         self.error_count.set("Errors: —")
@@ -920,6 +921,7 @@ class App:
                 self.root.after(100, self.poll)
                 return
             if error:
+                self.display_context = None
                 self.busy = False
                 self.view.configure(state="normal")
                 self.view.delete("1.0", "end")
@@ -973,6 +975,42 @@ class App:
         if self.pending_refresh:
             self.pending_refresh = False
             self.refresh()
+
+    def jump_to_message(self, connection, namespace, stamp, level, sender, message):
+        """Find the first matching displayed journal entry without another read."""
+        if self.busy:
+            return "The main journal is still loading. Try again when it is ready."
+        context = getattr(self, "display_context", None)
+        if not context or context[:2] != (connection, namespace) or context[2] == "File":
+            return "Open the same host and namespace in the main journal first."
+        prefix = datetime.datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M:%S")
+        prefix += f"  {LEVELS[level]:6}  "
+        expected = sender + ": " + message + "\n"
+        pos = "1.0"
+        while True:
+            index = self.view.search(prefix, pos, stopindex="end", exact=True)
+            if not index:
+                return "Message not in the displayed journal. Check Boot, Since, Lines and filters."
+            pos = self.view.index(index + "+1c")
+            if self.view.index(index + " linestart") != index:
+                continue
+            body = self.view.get(index + f"+{len(prefix)}c", index + f"+{len(prefix) + len(expected) + 256}c")
+            if context[2] == "User" and body.startswith("["):
+                end = body.find("]  ")
+                if end >= 0:
+                    body = body[end+3:]
+            if not body.startswith(expected):
+                continue
+            if self.live:
+                self.toggle_live()
+            self.view.tag_remove("sel", "1.0", "end")
+            self.view.tag_add("sel", index, index + f"+{len(prefix)}c lineend")
+            self.view.mark_set("insert", index)
+            self.view.see(index)
+            self.root.deiconify()
+            self.root.lift()
+            self.view.focus_set()
+            return None
 
     def toggle_live(self):
         if not self.live and self.count.get() == "All":
