@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import threading
+import webbrowser
 import tkinter as tk
 from tkinter import ttk, messagebox
 from urllib import request, error
@@ -143,8 +144,10 @@ class AIWindow(tk.Toplevel):
         bar = ttk.Frame(self, padding=8)
         bar.pack(fill="x")
         ttk.Button(bar, text="AI Settings", command=lambda: save_settings(self, app)).pack(side="left")
-        self.send = ttk.Button(bar, text="Analyze with OpenAI", command=self.start)
+        self.send = ttk.Button(bar, text="Analyze with API", command=self.start)
         self.send.pack(side="right")
+        self.browser = ttk.Button(bar, text="Open ChatGPT (browser)", command=self.open_browser)
+        self.browser.pack(side="right", padx=6)
         self.reset = ttk.Button(bar, text="Reset redacted report", command=self.reset_report)
         self.reset.pack(side="right", padx=6)
         ttk.Label(self, textvariable=self.status, padding=8, wraplength=800).pack(fill="x")
@@ -160,11 +163,27 @@ class AIWindow(tk.Toplevel):
         ttk.Button(self, text="Copy all", command=lambda: app.clipboard(self.view.get("1.0", "end-1c"))).pack(anchor="e", padx=8, pady=6)
         self.reset_report()
 
+    def open_browser(self):
+        if self.busy:
+            return
+        report = self.view.get("1.0", "end-1c").strip()
+        if not report:
+            return
+        cfg = load()
+        prompt = INSTRUCTIONS + "\nResponse language: " + cfg["language"] + "\n\n--- BEGIN JOURNAL REPORT ---\n" + report + "\n--- END JOURNAL REPORT ---"
+        self.app.clipboard(prompt)
+        try:
+            opened = webbrowser.open("https://chatgpt.com/", new=2)
+        except (OSError, webbrowser.Error):
+            opened = False
+        self.status.set("Prompt and report copied. Paste into ChatGPT (Ctrl+V), review and send." if opened else "Prompt and report copied. Open https://chatgpt.com/ manually, paste and send.")
+
     def reset_report(self):
         self.view.configure(state="normal")
         self.view.delete("1.0", "end")
         self.view.insert("1.0", redact(self.original))
         self.send.configure(state="normal")
+        self.browser.configure(state="normal")
         self.status.set("Review the report for secrets or identifiers before sending. API usage may cost money.")
 
     def start(self):
@@ -181,6 +200,7 @@ class AIWindow(tk.Toplevel):
             return
         self.busy = True
         self.send.configure(state="disabled")
+        self.browser.configure(state="disabled")
         self.reset.configure(state="disabled")
         self.view.configure(state="disabled")
         self.status.set("Analyzing report...")
@@ -206,6 +226,7 @@ class AIWindow(tk.Toplevel):
         if failure:
             self.view.configure(state="normal")
             self.send.configure(state="normal")
+            self.browser.configure(state="normal")
             self.status.set("Analysis failed: " + failure)
             return
         self.view.configure(state="normal")
