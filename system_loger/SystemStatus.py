@@ -2,15 +2,16 @@
 import datetime
 import json
 import queue
+import re
 import threading
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, simpledialog, messagebox
 from collections import Counter
 from . import Remote
 from .WarpJournal import effective_priority, message_text
 from .JournalUnitTypes import display_sender
 
-PERIODS = {"Last hour": "-1h", "Last 24 hours": "-24h", "Last 7 days": "-7d", "Current boot": None, "All retained": None}
+PERIODS = {"Last 10 minutes": "-10min", "Last hour": "-1h", "Last 24 hours": "-24h", "Last 7 days": "-7d", "Current boot": None, "All retained": None}
 LEVELS = ("EMERG", "ALERT", "CRIT", "ERROR", "WARN", "NOTICE", "INFO", "DEBUG")
 
 def format_occurrence(bounds):
@@ -21,11 +22,12 @@ def format_occurrence(bounds):
     return first if first == last else f"First: {first} | Last: {last}"
 
 
-def scan(connection, period, namespace):
+def scan(connection, period, namespace, custom_since=None):
     cmd = ["journalctl", "--no-pager", "--all", "--output=json",
            "--output-fields=PRIORITY,MESSAGE,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,_COMM"]
-    if PERIODS[period]:
-        cmd.append("--since=" + PERIODS[period])
+    since = custom_since if custom_since is not None else PERIODS[period]
+    if since:
+        cmd.append("--since=" + since)
     elif period == "Current boot":
         cmd.append("--boot=0")
     if namespace != "Default":
@@ -80,7 +82,11 @@ class StatusWindow(tk.Toplevel):
         ttk.Label(bar, text="Host: " + app.connection_label.get() + "   Namespace: " + self.namespace).pack(side="left")
         self.run_button = ttk.Button(bar, text="Scan", command=self.start)
         self.run_button.pack(side="right")
-        ttk.Combobox(bar, textvariable=self.period, values=list(PERIODS), state="readonly", width=18).pack(side="right", padx=6)
+        self.custom_since = None
+        self.previous_period = self.period.get()
+        self.period_menu = ttk.Combobox(bar, textvariable=self.period, values=list(PERIODS) + ["Custom..."], state="readonly", width=24)
+        self.period_menu.pack(side="right", padx=6)
+        self.period_menu.bind("<<ComboboxSelected>>", self.select_period)
         summary_bar = ttk.Frame(self, padding=8)
         summary_bar.pack(fill="x")
         ttk.Label(summary_bar, textvariable=self.summary).pack(side="left")
@@ -111,15 +117,45 @@ class StatusWindow(tk.Toplevel):
             self.app.clipboard(self.view.get("sel.first", "sel.last"))
         return "break"
 
+    def select_period(self, event=None):
+        selection = self.period.get()
+        if selection == "Custom...":
+            value = simpledialog.askstring("Custom time",
+                "Time since: 5min / 2h / 3d\nOr YYYY-MM-DD HH:MM:SS",
+                parent=self)
+            if not value or not value.strip():
+                self.period.set(self.previous_period)
+                return
+            value = value.strip()
+            if re.fullmatch(r"[+-]?\d+\s*(?:min|m|h|d|s|w)", value):
+                value = "-" + value.lstrip("+-").replace(" ", "")
+            else:
+                try:
+                    date = datetime.datetime.fromisoformat(value)
+                    if date.tzinfo is not None:
+                        raise ValueError
+                    value = "@" + str(int(date.timestamp()))
+                except (ValueError, OverflowError, OSError):
+                    messagebox.showerror("Custom time", "Enter a duration or a valid local date/time.", parent=self)
+                    self.period.set(self.previous_period)
+                    return
+            self.custom_since = value
+            selection = "Since " + (datetime.datetime.fromtimestamp(int(value[1:])).strftime("%Y-%m-%d %H:%M:%S") if value.startswith("@") else value)
+            self.period_menu.configure(values=list(PERIODS) + [selection, "Custom..."])
+            self.period.set(selection)
+        self.previous_period = selection
+
     def start(self):
         self.run_button.configure(state="disabled")
+        self.period_menu.configure(state="disabled")
         period = self.period.get()
+        custom_since = self.custom_since if period not in PERIODS else None
         self.summary.set("Scanning " + period + "...")
         self.error_summary.set("")
         self.warning_summary.set("")
         def worker():
             try:
-                self.results.put((period, scan(self.connection, period, self.namespace), None))
+                self.results.put((period, scan(self.connection, period, self.namespace, custom_since), None))
             except Exception as exc:
                 self.results.put((period, None, str(exc)))
         threading.Thread(target=worker, daemon=True).start()
@@ -132,6 +168,7 @@ class StatusWindow(tk.Toplevel):
             self.after(100, self.poll)
             return
         self.run_button.configure(state="normal")
+        self.period_menu.configure(state="readonly")
         self.view.configure(state="normal")
         self.view.delete("1.0", "end")
         def line(value="", tag=""):
