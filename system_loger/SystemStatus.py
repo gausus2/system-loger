@@ -55,13 +55,19 @@ class StatusWindow(tk.Toplevel):
         self.results = queue.Queue()
         self.period = tk.StringVar(value="Last 24 hours")
         self.summary = tk.StringVar(value="Ready")
+        self.error_summary = tk.StringVar()
+        self.warning_summary = tk.StringVar()
         bar = ttk.Frame(self, padding=8)
         bar.pack(fill="x")
         ttk.Label(bar, text="Host: " + app.connection_label.get() + "   Namespace: " + self.namespace).pack(side="left")
         self.run_button = ttk.Button(bar, text="Scan", command=self.start)
         self.run_button.pack(side="right")
         ttk.Combobox(bar, textvariable=self.period, values=list(PERIODS), state="readonly", width=18).pack(side="right", padx=6)
-        ttk.Label(self, textvariable=self.summary, padding=8).pack(fill="x")
+        summary_bar = ttk.Frame(self, padding=8)
+        summary_bar.pack(fill="x")
+        ttk.Label(summary_bar, textvariable=self.summary).pack(side="left")
+        ttk.Label(summary_bar, textvariable=self.error_summary, style="Error.TLabel").pack(side="left", padx=(8, 0))
+        ttk.Label(summary_bar, textvariable=self.warning_summary, style="Warning.TLabel").pack(side="left", padx=(8, 0))
         frame = ttk.Frame(self, padding=8)
         frame.pack(fill="both", expand=True)
         self.view = tk.Text(frame, wrap="word", font=app.log_font, state="disabled")
@@ -91,6 +97,8 @@ class StatusWindow(tk.Toplevel):
         self.run_button.configure(state="disabled")
         period = self.period.get()
         self.summary.set("Scanning " + period + "...")
+        self.error_summary.set("")
+        self.warning_summary.set("")
         def worker():
             try:
                 self.results.put((period, scan(self.connection, period, self.namespace), None))
@@ -117,7 +125,9 @@ class StatusWindow(tk.Toplevel):
             counts, repeated, senders, skipped, notice, failed = data
             errors = sum(counts[i] for i in range(4))
             warnings = counts[4]
-            self.summary.set(f"{period} | {sum(counts.values())} entries | {errors} errors | {warnings} warnings")
+            self.summary.set(f"{period} | {sum(counts.values())} entries")
+            self.error_summary.set(f"{errors} errors")
+            self.warning_summary.set(f"{warnings} warnings")
             line("JOURNAL PRIORITIES")
             for i, name in enumerate(LEVELS):
                 line(f"{name:8} {counts[i]:>10,}", "error" if i <= 3 else "warning" if i == 4 else "")
