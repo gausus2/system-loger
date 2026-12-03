@@ -2,7 +2,7 @@
 import datetime
 import math
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, messagebox
 from collections import Counter
 
 def build(events, first, last, since):
@@ -25,10 +25,13 @@ def build(events, first, last, since):
     step = next((v for v in (1, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600, 43200, 86400, 172800, 604800) if v >= span / 60), math.ceil(span / 60))
     n = max(1, math.ceil(span / step))
     bins = [Counter() for _ in range(n)]
+    firsts = [{} for _ in range(n)]
     for stamp, level, sender, msg, count in events:
         i = min(n-1, max(0, int((stamp-start)/step)))
-        bins[i][(level, sender, msg)] += count
-    return start, end, step, bins
+        key = (level, sender, msg)
+        bins[i][key] += count
+        firsts[i][key] = min(stamp, firsts[i].get(key, stamp))
+    return start, end, step, bins, firsts
 
 class Timeline(ttk.Frame):
     def __init__(self, parent, app):
@@ -49,6 +52,8 @@ class Timeline(ttk.Frame):
         self.hint = tk.StringVar(value="Click a time interval to inspect messages.")
         ttk.Label(self, textvariable=self.hint).pack(anchor="w")
         self.app = app
+        self.connection = parent.connection
+        self.namespace = parent.namespace
 
     def set_data(self, data):
         self.data = data
@@ -61,7 +66,7 @@ class Timeline(ttk.Frame):
         c.delete("all")
         if not self.data:
             return
-        start, end, step, bins = self.data
+        start, end, step, bins, firsts = self.data
         w, h = c.winfo_width(), c.winfo_height()
         left, right, top, bottom = 45, w-12, 10, h-30
         if right <= left or bottom <= top:
@@ -96,7 +101,7 @@ class Timeline(ttk.Frame):
         left,right,top,bottom=self.bounds
         if not (left <= event.x <= right and top <= event.y <= bottom):
             return
-        start,end,step,bins=self.data
+        start,end,step,bins,firsts=self.data
         i=min(len(bins)-1,int((event.x-left)/(right-left)*(end-start)/step))
         self.selected=i
         self.draw()
@@ -117,8 +122,20 @@ class Timeline(ttk.Frame):
         view.pack(fill="both",expand=True)
         view.tag_configure("error",foreground=self.red)
         view.tag_configure("warning",foreground=self.yellow)
-        for (level,sender,msg),count in counts.most_common():
-            view.insert("end",f"{count:>6}  {'ERROR' if level<=3 else 'WARN'}  {sender}: {msg}\n","error" if level<=3 else "warning")
+        targets = {}
+        for number, ((level,sender,msg),count) in enumerate(counts.most_common()):
+            key = (level, sender, msg)
+            tag = "jump_" + str(number)
+            targets[tag] = (firsts[i][key], level, sender, msg)
+            view.insert("end",f"{count:>6}  {'ERROR' if level<=3 else 'WARN'}  {sender}: {msg}\n", ("error" if level<=3 else "warning", tag))
+        def jump(event):
+            for tag in view.tag_names(view.index(f"@{event.x},{event.y}")):
+                if tag in targets:
+                    error = self.app.jump_to_message(self.connection, self.namespace, *targets[tag])
+                    if error:
+                        messagebox.showinfo("Jump to journal", error, parent=win)
+                    return "break"
+        view.bind("<Double-Button-1>", jump)
         if not counts:
             view.insert("end","No errors or warnings in this interval.")
         view.configure(state="disabled")
@@ -134,4 +151,7 @@ class Timeline(ttk.Frame):
         view.bind("<Control-Button-5>", lambda e: self.app.zoom(-1))
         view.bind("<Control-MouseWheel>", self.app.zoom_wheel)
         view.bind("<Control-a>",select_all)
-        ttk.Button(win,text="Copy all",command=lambda:self.app.clipboard(view.get("1.0","end-1c"))).pack(anchor="e",padx=8,pady=6)
+        footer = ttk.Frame(win, padding=6)
+        footer.pack(fill="x")
+        ttk.Label(footer, text="Double-click a message to jump to its first occurrence in the main journal.").pack(side="left")
+        ttk.Button(footer,text="Copy all",command=lambda:self.app.clipboard(view.get("1.0","end-1c"))).pack(side="right")
