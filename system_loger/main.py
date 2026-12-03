@@ -140,7 +140,19 @@ def journal_command(source, boot, since, priority, unit, namespace, search, coun
         cmd.append("_UID=" + str(user_uid))
     return cmd
 
-def read_journal(cmd, connection=None):
+def read_journal(cmd, connection=None, show_user=False, user_names=None):
+    if show_user and user_names is None:
+        user_names = {}
+    if show_user and not user_names:
+        try:
+            accounts = Remote.run(connection, ["getent", "passwd"], timeout=12 if connection else 5)
+            if accounts.returncode == 0:
+                for line in accounts.stdout.splitlines():
+                    parts = line.split(":")
+                    if len(parts) >= 3 and parts[2].isdigit():
+                        user_names[parts[2]] = parts[0]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     run = Remote.run(connection, cmd, timeout=60 if connection else 30)
     if run.returncode and not (run.returncode == 1 and not run.stderr.strip()):
         raise RuntimeError(run.stderr.strip() or "journalctl failed")
@@ -151,7 +163,12 @@ def read_journal(cmd, connection=None):
             stamp = datetime.datetime.fromtimestamp(int(item["__REALTIME_TIMESTAMP"])/1e6).strftime("%Y-%m-%d %H:%M:%S")
             level = effective_priority(item)
             msg = message_text(item.get("MESSAGE", ""))
-            rows.append((f"{stamp}  {LEVELS[level]:6}  {display_sender(item)}: {msg}", "error" if level <= 3 else "warning" if level == 4 else "normal"))
+            user_prefix = ""
+            if show_user:
+                uid = str(item.get("_UID", "?"))
+                name = user_names.get(uid)
+                user_prefix = f"[{name or ('UID ' + uid)}]  "
+            rows.append((f"{stamp}  {LEVELS[level]:6}  {user_prefix}{display_sender(item)}: {msg}", "error" if level <= 3 else "warning" if level == 4 else "normal"))
         except (ValueError, KeyError, TypeError, OverflowError, OSError):
             continue
     if "--reverse" in cmd:
@@ -834,11 +851,13 @@ class App:
         cmd = journal_command(source, self.boot.get(), self.since_value, self.priority.get(),
                               tuple(self.active_units), self.namespace.get(), search, count, first, self.until_value,
                               file_path=path if source == "File" else None, user_uid=self.selected_uid())
+        show_user = source == "User" and self.selected_uid() is None
+        user_names = {str(uid): label.rsplit(" (", 1)[0] for label, uid in self.user_map.items() if not label.startswith("UID (")}
         self.busy = True
         self.status.set("Reading logs...")
         def worker():
             try:
-                rows = read_file(path, count, search, first, cmd) if source == "File" else read_journal(cmd, connection)
+                rows = read_file(path, count, search, first, cmd) if source == "File" else read_journal(cmd, connection, show_user, user_names)
                 self.results.put((generation, rows, None))
             except Exception as exc:
                 self.results.put((generation, [], str(exc)))
