@@ -1,0 +1,47 @@
+"""Read-only SSH transport using the user's existing OpenSSH configuration."""
+import re
+import shlex
+import subprocess
+
+def target(host, port):
+    host = host.strip()
+    if not re.fullmatch(r"(?:[A-Za-z0-9_.-]+@)?(?:[A-Za-z0-9_.-]+|\[[0-9A-Fa-f:]+\]|[0-9A-Fa-f:]+)", host) or host.startswith("-"):
+        raise ValueError("Use hostname, IP or user@host")
+    port = int(port) if str(port).strip() else None
+    if port is not None and not 1 <= port <= 65535:
+        raise ValueError("Invalid SSH port")
+    return host, port
+
+def command(connection, argv):
+    if connection is None:
+        return list(argv)
+    host, port = connection
+    cmd = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+           "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2"]
+    if port is not None:
+        cmd += ["-p", str(port)]
+    return cmd + ["--", host, shlex.join(argv)]
+
+def run(connection, argv, timeout=30):
+    return subprocess.run(command(connection, argv), capture_output=True, text=True,
+                          errors="replace", timeout=timeout)
+
+def namespaces(connection):
+    script = 'for p in /var/log/journal/*.* /run/log/journal/*.*; do if test -d "$p"; then printf "%s\\n" "${p##*/}"; fi; done'
+    result = run(connection, ["sh", "-c", script], timeout=12)
+    found = set()
+    if result.returncode == 0:
+        for line in result.stdout.splitlines():
+            match = re.fullmatch(r"[0-9a-fA-F]{32}\.([A-Za-z0-9_.-]+)", line)
+            if match:
+                found.add(match.group(1))
+    result = run(connection, ["systemctl", "list-units", "--all", "--type=service",
+                              "--plain", "--no-legend", "systemd-journald@*.service"], timeout=12)
+    if result.returncode == 0:
+        for line in result.stdout.splitlines():
+            parts = line.split()
+            if parts:
+                match = re.fullmatch(r"systemd-journald@([A-Za-z0-9_.-]+)\.service", parts[0])
+                if match:
+                    found.add(match.group(1))
+    return sorted(found, key=str.casefold)
