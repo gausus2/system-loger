@@ -114,6 +114,14 @@ class StatusWindow(tk.Toplevel):
         self.view.configure(background=bg, foreground=fg)
         self.view.tag_configure("error", foreground="#ff8585" if app.dark else "#a00000")
         self.view.tag_configure("warning", foreground="#e8c46d" if app.dark else "#805200")
+        for key in ("plus", "equal", "KP_Add"):
+            self.bind("<Control-" + key + ">", lambda e: app.zoom(1))
+        for key in ("minus", "KP_Subtract"):
+            self.bind("<Control-" + key + ">", lambda e: app.zoom(-1))
+        self.bind("<Control-0>", lambda e: app.zoom(0))
+        self.view.bind("<Control-Button-4>", lambda e: app.zoom(1))
+        self.view.bind("<Control-Button-5>", lambda e: app.zoom(-1))
+        self.view.bind("<Control-MouseWheel>", app.zoom_wheel)
         self.view.bind("<Control-a>", self.select_all)
         self.view.bind("<Control-c>", self.copy_selected)
         ttk.Button(self, text="Copy all", command=lambda: app.clipboard(self.view.get("1.0", "end-1c"))).pack(anchor="e", padx=8, pady=6)
