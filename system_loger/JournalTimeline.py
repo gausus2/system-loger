@@ -1,0 +1,128 @@
+"""Compact, clickable journal severity timeline using Tk Canvas."""
+import datetime
+import math
+import tkinter as tk
+from tkinter import ttk
+from collections import Counter
+
+def build(events, first, last, since):
+    # Events are (epoch seconds, priority, source, message).
+    end = max(last or 0, datetime.datetime.now().timestamp())
+    start = first if first is not None else end - 600
+    if since:
+        if since.startswith("@"):
+            start = int(since[1:])
+        else:
+            import re
+            m = re.fullmatch(r"-(\d+)(min|m|h|d|s|w)", since)
+            if m:
+                start = end - int(m[1]) * {"s":1,"m":60,"min":60,"h":3600,"d":86400,"w":604800}[m[2]]
+    if first is not None:
+        start = min(start, first)
+    if start >= end:
+        end = start + 1
+    span = end - start
+    step = next((v for v in (1, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600, 43200, 86400, 172800, 604800) if v >= span / 60), math.ceil(span / 60))
+    n = max(1, math.ceil(span / step))
+    bins = [Counter() for _ in range(n)]
+    for stamp, level, sender, msg in events:
+        i = min(n-1, max(0, int((stamp-start)/step)))
+        bins[i][(level, sender, msg)] += 1
+    return start, end, step, bins
+
+class Timeline(ttk.Frame):
+    def __init__(self, parent, app):
+        super().__init__(parent, padding=(8, 0))
+        self.bg, self.fg = ("#171a20", "#d9dce1") if app.dark else ("#ffffff", "#202020")
+        self.red, self.yellow = ("#ff8585", "#e8c46d") if app.dark else ("#a00000", "#b08000")
+        self.data = None
+        self.selected = None
+        header = ttk.Frame(self)
+        header.pack(fill="x")
+        ttk.Label(header, text="Journal timeline (local time)").pack(side="left")
+        ttk.Label(header, text="Errors", style="Error.TLabel").pack(side="left", padx=10)
+        ttk.Label(header, text="Warnings", style="Warning.TLabel").pack(side="left")
+        self.canvas = tk.Canvas(self, height=150, background=self.bg, highlightthickness=0)
+        self.canvas.pack(fill="x")
+        self.canvas.bind("<Configure>", lambda e: self.draw())
+        self.canvas.bind("<Button-1>", self.click)
+        self.hint = tk.StringVar(value="Click a time interval to inspect messages.")
+        ttk.Label(self, textvariable=self.hint).pack(anchor="w")
+        self.app = app
+
+    def set_data(self, data):
+        self.data = data
+        self.selected = None
+        self.hint.set("Click a time interval to inspect messages.")
+        self.draw()
+
+    def draw(self):
+        c = self.canvas
+        c.delete("all")
+        if not self.data:
+            return
+        start, end, step, bins = self.data
+        w, h = c.winfo_width(), c.winfo_height()
+        left, right, top, bottom = 45, w-12, 10, h-30
+        if right <= left or bottom <= top:
+            return
+        values = [(sum(v for (l, _, _), v in b.items() if l <= 3), sum(v for (l, _, _), v in b.items() if l == 4)) for b in bins]
+        peak = max(1, max((e+y for e,y in values), default=0))
+        scale = (bottom-top)/peak
+        dx = (right-left)/len(bins)
+        for fraction in (0, .5, 1):
+            y = bottom-(bottom-top)*fraction
+            c.create_line(left,y,right,y,fill="#777777",dash=(2,4))
+            c.create_text(left-5,y,text=str(round(peak*fraction)),anchor="e",fill=self.fg)
+        for i,(e,y) in enumerate(values):
+            x = left+i*dx
+            if e:
+                c.create_rectangle(x+1,bottom-e*scale,x+max(1,dx-1),bottom,fill=self.red,outline="")
+            if y:
+                c.create_rectangle(x+1,bottom-(e+y)*scale,x+max(1,dx-1),bottom-e*scale,fill=self.yellow,outline="")
+            if i == self.selected:
+                c.create_rectangle(x,top,x+dx,bottom,outline=self.fg,width=2)
+        for i in range(5):
+            f=i/4
+            stamp=start+(end-start)*f
+            fmt="%d/%m %H:%M" if end-start>=86400 else "%H:%M:%S" if end-start<3600 else "%H:%M"
+            c.create_text(left+(right-left)*f,bottom+14,text=datetime.datetime.fromtimestamp(stamp).strftime(fmt),fill=self.fg,anchor="w" if i==0 else "e" if i==4 else "center")
+        self.bounds = (left,right,top,bottom)
+
+    def click(self, event):
+        if not self.data or not hasattr(self,"bounds"):
+            return
+        left,right,top,bottom=self.bounds
+        if not (left <= event.x <= right and top <= event.y <= bottom):
+            return
+        start,end,step,bins=self.data
+        i=min(len(bins)-1,int((event.x-left)/(right-left)*len(bins)))
+        self.selected=i
+        self.draw()
+        a=datetime.datetime.fromtimestamp(start+i*step).strftime("%Y-%m-%d %H:%M:%S")
+        b=datetime.datetime.fromtimestamp(min(end,start+(i+1)*step)).strftime("%Y-%m-%d %H:%M:%S")
+        counts=bins[i]
+        self.hint.set(f"{a} – {b} | {sum(counts.values())} errors / warnings")
+        win=tk.Toplevel(self)
+        win.title("Journal timeline - interval details")
+        win.geometry("850x420")
+        ttk.Label(win,text=self.hint.get(),padding=8).pack(fill="x")
+        frame=ttk.Frame(win,padding=8)
+        frame.pack(fill="both",expand=True)
+        view=tk.Text(frame,wrap="word",font=self.app.log_font,background=self.bg,foreground=self.fg)
+        scroll=ttk.Scrollbar(frame,command=view.yview)
+        scroll.pack(side="right",fill="y")
+        view.configure(yscrollcommand=scroll.set)
+        view.pack(fill="both",expand=True)
+        view.tag_configure("error",foreground=self.red)
+        view.tag_configure("warning",foreground=self.yellow)
+        for (level,sender,msg),count in counts.most_common():
+            view.insert("end",f"{count:>6}  {'ERROR' if level<=3 else 'WARN'}  {sender}: {msg}\n","error" if level<=3 else "warning")
+        if not counts:
+            view.insert("end","No errors or warnings in this interval.")
+        view.configure(state="disabled")
+        def select_all(event):
+            view.tag_add("sel","1.0","end-1c")
+            return "break"
+        view.bind("<Control-a>",select_all)
+        ttk.Button(win,text="Copy all",command=lambda:self.app.clipboard(view.get("1.0","end-1c"))).pack(anchor="e",padx=8,pady=6)
