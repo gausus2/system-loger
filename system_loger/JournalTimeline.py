@@ -25,9 +25,9 @@ def build(events, first, last, since):
     step = next((v for v in (1, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 21600, 43200, 86400, 172800, 604800) if v >= span / 60), math.ceil(span / 60))
     n = max(1, math.ceil(span / step))
     bins = [Counter() for _ in range(n)]
-    for stamp, level, sender, msg in events:
+    for stamp, level, sender, msg, count in events:
         i = min(n-1, max(0, int((stamp-start)/step)))
-        bins[i][(level, sender, msg)] += 1
+        bins[i][(level, sender, msg)] += count
     return start, end, step, bins
 
 class Timeline(ttk.Frame):
