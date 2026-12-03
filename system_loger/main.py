@@ -67,7 +67,8 @@ def discover_users(connection, namespace="Default"):
                     users.setdefault(int(line.strip()), "UID")
         except (OSError, subprocess.TimeoutExpired):
             continue
-    return dict(sorted(users.items()))
+    # Regular user IDs first, then system accounts; alphabetical in each group.
+    return dict(sorted(users.items(), key=lambda item: (item[0] < 1000, item[1].casefold(), item[0])))
 
 
 def discover_units(source, namespace, connection=None, user_uid=None):
