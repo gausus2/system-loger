@@ -7,7 +7,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk, simpledialog, messagebox
 from collections import Counter
-from . import Remote, JournalTimeline
+from . import Remote, JournalTimeline, AIDiagnostics
 from .WarpJournal import effective_priority, message_text
 from .JournalUnitTypes import display_sender
 
@@ -128,8 +128,17 @@ class StatusWindow(tk.Toplevel):
         self.view.bind("<Control-MouseWheel>", app.zoom_wheel)
         self.view.bind("<Control-a>", self.select_all)
         self.view.bind("<Control-c>", self.copy_selected)
-        ttk.Button(self, text="Copy all", command=lambda: app.clipboard(self.view.get("1.0", "end-1c"))).pack(anchor="e", padx=8, pady=6)
+        footer = ttk.Frame(self, padding=6)
+        footer.pack(fill="x")
+        ttk.Button(footer, text="Copy all", command=lambda: app.clipboard(self.view.get("1.0", "end-1c"))).pack(side="right")
+        self.ai_button = ttk.Button(footer, text="AI Diagnostics", command=self.open_ai, state="disabled")
+        self.ai_button.pack(side="right", padx=6)
         self.start()
+
+    def open_ai(self):
+        report = f"Namespace: {self.namespace}\n{self.summary.get()} | {self.error_summary.get()} | {self.warning_summary.get()}\n\n"
+        report += self.view.get("1.0", "end-1c")
+        AIDiagnostics.AIWindow(self, self.app, report)
 
     def select_all(self, event=None):
         self.view.tag_add("sel", "1.0", "end-1c")
@@ -169,6 +178,7 @@ class StatusWindow(tk.Toplevel):
         self.previous_period = selection
 
     def start(self):
+        self.ai_button.configure(state="disabled")
         self.run_button.configure(state="disabled")
         self.period_menu.configure(state="disabled")
         period = self.period.get()
@@ -201,6 +211,7 @@ class StatusWindow(tk.Toplevel):
             self.summary.set("Scan failed")
             line(error, "error")
         else:
+            self.ai_button.configure(state="normal")
             counts, repeated, senders, occurrences, timeline, skipped, notice, failed = data
             self.timeline.set_data(timeline)
             errors = sum(counts[i] for i in range(4))
