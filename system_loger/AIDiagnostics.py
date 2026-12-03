@@ -1,5 +1,6 @@
 """Optional user-funded OpenAI diagnostics. No automatic network requests."""
 import json
+import ipaddress
 import os
 import queue
 import re
@@ -88,7 +89,16 @@ def save_settings(parent, app):
 def redact(text):
     # Best-effort only: the preview remains editable for manual redaction.
     text = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "[IP]", text)
-    text = re.sub(r"(?i)(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", "[ADDRESS]", text)
+    def mask_address(match):
+        value = match.group(0)
+        if re.fullmatch(r"\d{2}:\d{2}:\d{2}", value):
+            return value  # Preserve journal timestamps.
+        try:
+            ipaddress.IPv6Address(value)
+            return "[ADDRESS]"
+        except ValueError:
+            return value
+    text = re.sub(r"(?i)(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?![\w:])", mask_address, text)
     text = re.sub(r"(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b", "[MAC]", text)
     text = re.sub(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b", "[EMAIL]", text)
     text = re.sub(r"(?<=/home/)[^/\s]+", "[USER]", text)
