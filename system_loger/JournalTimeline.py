@@ -5,7 +5,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from collections import Counter
 
-def build(events, first, last, since):
+def build(events, first, last, since, boots=()):
     # Events are (epoch seconds, priority, source, message).
     end = max(last or 0, datetime.datetime.now().timestamp())
     start = first if first is not None else end - 600
@@ -19,6 +19,8 @@ def build(events, first, last, since):
                 start = end - int(m[1]) * {"s":1,"m":60,"min":60,"h":3600,"d":86400,"w":604800}[m[2]]
     if first is not None:
         start = min(start, first)
+    if not since and boots:
+        start = min(start, min(boots))
     if start >= end:
         end = start + 1
     span = end - start
@@ -31,13 +33,14 @@ def build(events, first, last, since):
         key = (level, sender, msg)
         bins[i][key] += count
         firsts[i][key] = min(stamp, firsts[i].get(key, stamp))
-    return start, end, step, bins, firsts
+    return start, end, step, bins, firsts, sorted(t for t in boots if start <= t <= end)
 
 class Timeline(ttk.Frame):
     def __init__(self, parent, app):
         super().__init__(parent, padding=(8, 0))
         self.bg, self.fg = ("#171a20", "#d9dce1") if app.dark else ("#ffffff", "#202020")
         self.red, self.yellow = ("#ff8585", "#e8c46d") if app.dark else ("#a00000", "#b08000")
+        self.green = "#85dba7" if app.dark else "#006b2a"
         self.data = None
         self.selected = None
         header = ttk.Frame(self)
@@ -45,6 +48,7 @@ class Timeline(ttk.Frame):
         ttk.Label(header, text="Journal timeline (local time)").pack(side="left")
         ttk.Label(header, text="Errors", style="Error.TLabel").pack(side="left", padx=10)
         ttk.Label(header, text="Warnings", style="Warning.TLabel").pack(side="left")
+        ttk.Label(header, text="Boot (approx.)", foreground=self.green).pack(side="left", padx=10)
         self.canvas = tk.Canvas(self, height=150, background=self.bg, highlightthickness=0)
         self.canvas.pack(fill="x")
         self.canvas.bind("<Configure>", lambda e: self.draw())
@@ -66,7 +70,7 @@ class Timeline(ttk.Frame):
         c.delete("all")
         if not self.data:
             return
-        start, end, step, bins, firsts = self.data
+        start, end, step, bins, firsts, boots = self.data
         w, h = c.winfo_width(), c.winfo_height()
         left, right, top, bottom = 45, w-12, 10, h-30
         if right <= left or bottom <= top:
@@ -88,6 +92,10 @@ class Timeline(ttk.Frame):
                 c.create_rectangle(x+1,bottom-(e+y)*scale,x+max(0.5,width-1),bottom-e*scale,fill=self.yellow,outline="")
             if i == self.selected:
                 c.create_rectangle(x,top,x+width,bottom,outline=self.fg,width=2)
+        for stamp in boots:
+            x = left + (right-left)*(stamp-start)/(end-start)
+            c.create_line(x, top, x, bottom, fill=self.green, width=2)
+            c.create_polygon(x-4, top, x+4, top, x, top+6, fill=self.green, outline="")
         for i in range(5):
             f=i/4
             stamp=start+(end-start)*f
@@ -101,14 +109,15 @@ class Timeline(ttk.Frame):
         left,right,top,bottom=self.bounds
         if not (left <= event.x <= right and top <= event.y <= bottom):
             return
-        start,end,step,bins,firsts=self.data
+        start,end,step,bins,firsts,boots=self.data
         i=min(len(bins)-1,int((event.x-left)/(right-left)*(end-start)/step))
         self.selected=i
         self.draw()
         a=datetime.datetime.fromtimestamp(start+i*step).strftime("%Y-%m-%d %H:%M:%S")
         b=datetime.datetime.fromtimestamp(min(end,start+(i+1)*step)).strftime("%Y-%m-%d %H:%M:%S")
         counts=bins[i]
-        self.hint.set(f"{a} – {b} | {sum(counts.values())} errors / warnings")
+        boot_times = [stamp for stamp in boots if start+i*step <= stamp < start+(i+1)*step or (i == len(bins)-1 and stamp == end)]
+        self.hint.set(f"{a} – {b} | {sum(counts.values())} errors / warnings | {len(boot_times)} boots")
         win=tk.Toplevel(self)
         win.title("Journal timeline - interval details")
         win.geometry("850x420")
@@ -144,7 +153,10 @@ class Timeline(ttk.Frame):
                     return "break"
         view.bind("<Double-Button-1>", jump)
         if not counts:
-            view.insert("end","No errors or warnings in this interval.")
+            view.insert("end","No errors or warnings in this interval.\n")
+        for stamp in boot_times:
+            view.tag_configure("boot", foreground=self.green)
+            view.insert("end", "BOOT (approx.)  " + datetime.datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M:%S") + "\n", "boot")
         view.configure(state="disabled")
         def select_all(event):
             view.tag_add("sel","1.0","end-1c")
