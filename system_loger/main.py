@@ -620,7 +620,13 @@ class App:
         script = '"$@"; rc=$?; printf "\\nExit code: %s\\nPress Enter to close. " "$rc"; read -r _; exit "$rc"'
         shell = ["sh", "-c", script, "system-loger"] + argv
         try:
-            subprocess.Popen([terminal, "-e"] + shell, start_new_session=True)
+            if terminal == "xfce4-terminal":
+                launch = [terminal, "--execute"] + shell
+            elif terminal == "x-terminal-emulator" and "xfce4-terminal" in str(Path(shutil.which(terminal)).resolve()):
+                launch = [terminal, "--execute"] + shell
+            else:
+                launch = [terminal, "-e"] + shell
+            subprocess.Popen(launch, start_new_session=True)
         except OSError as exc:
             messagebox.showerror("Edit service", str(exc), parent=self.root)
 
