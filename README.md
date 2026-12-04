@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.08** (2026-12-04).
+Current version: **0.1.09** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.09 | 2026-12-04 | Prefer direct XFCE terminal launch and display terminal startup diagnostics. |
 | 0.1.08 | 2026-12-04 | Add confirmed interactive service editing with systemctl edit and edit --force on local and SSH hosts. |
 | 0.1.07 | 2026-12-04 | Fix forward and backward severity navigation across adjacent entries with the same priority. |
 | 0.1.06 | 2026-12-04 | Add i/I navigation for journal NOTICE priority and persistent shortcut hints in log footers. |
