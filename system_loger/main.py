@@ -11,14 +11,14 @@ import threading
 import tkinter as tk
 from tkinter import font as tkfont
 from tkinter import ttk, filedialog, messagebox, simpledialog
-from .JournalUnitTypes import display_sender
+from .JournalUnitTypes import display_sender, manager_unit_label, unit_type
 from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.01"
+VERSION = "0.1.02"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Stable milestone: local and SSH journals, System Status, timeline and AI diagnostics."
+VERSION_NOTE = "Right-click journal entries to inspect systemd unit status and the complete unit journal."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -163,7 +163,7 @@ def journal_command(source, boot, since, priority, unit, namespace, search, coun
         cmd.append("_UID=" + str(user_uid))
     return cmd
 
-def read_journal(cmd, connection=None, show_user=False, user_names=None):
+def read_journal(cmd, connection=None, show_user=False, user_names=None, include_unit=False):
     if show_user and user_names is None:
         user_names = {}
     if show_user and not user_names:
@@ -189,7 +189,13 @@ def read_journal(cmd, connection=None, show_user=False, user_names=None):
                     uid = str(item.get("_UID", "?"))
                     name = user_names.get(uid)
                     user_prefix = f"[{name or ('UID ' + uid)}]  "
-                rows.append((f"{stamp}  {LEVELS[level]:6}  {user_prefix}{display_sender(item)}: {msg}", "error" if level <= 3 else "warning" if level == 4 else "normal"))
+                row = (f"{stamp}  {LEVELS[level]:6}  {user_prefix}{display_sender(item)}: {msg}", "error" if level <= 3 else "warning" if level == 4 else "normal")
+                if include_unit:
+                    unit = manager_unit_label(item) or item.get("_SYSTEMD_UNIT")
+                    if unit_type(unit) not in ("service", "mount", "socket", "timer", "target", "device", "swap", "path", "automount", "slice", "scope") or not re.fullmatch(r"[A-Za-z0-9_:@.\\-]+", unit or "") or unit.startswith("-"):
+                        unit = None
+                    row += (unit,)
+                rows.append(row)
             except (ValueError, KeyError, TypeError, OverflowError, OSError):
                 continue
     if "--reverse" in cmd:
@@ -399,6 +405,7 @@ class App:
         self.results = queue.Queue()
         self.busy = False
         self.pending_refresh = False
+        self.line_units = {}
         self.path = None
         self.connection = None
         self.connection_results = queue.Queue()
@@ -516,11 +523,7 @@ class App:
         sx.grid(row=1, column=0, sticky="ew")
         panel.rowconfigure(0, weight=1)
         panel.columnconfigure(0, weight=1)
-        menu = tk.Menu(root, tearoff=False)
-        menu.add_command(label="Copy selected", command=self.copy_selected)
-        menu.add_command(label="Copy all", command=self.copy_all)
-        menu.add_command(label="Select all", command=self.select_all)
-        self.view.bind("<Button-3>", lambda e: menu.tk_popup(e.x_root, e.y_root))
+        self.view.bind("<Button-3>", self.log_context_menu)
         self.view.bind("<Control-a>", self.select_all)
         self.view.bind("<Control-c>", self.copy_selected)
         for key in ("plus", "equal", "KP_Add"):
@@ -545,6 +548,78 @@ class App:
         root.after(100, self.poll)
         self.load_units()
         self.refresh()
+
+    def log_context_menu(self, event):
+        menu = tk.Menu(self.root, tearoff=False)
+        line = int(self.view.index(f"@{event.x},{event.y}").split(".")[0])
+        context = getattr(self, "display_context", None)
+        unit = self.line_units.get(line) if not self.busy and context and context[2] in ("System", "Kernel") else None
+        if unit:
+            connection, namespace, _ = context
+            menu.add_command(label="Unit: " + unit, state="disabled")
+            menu.add_command(label="Show unit status", command=lambda: self.open_unit_detail(connection, namespace, unit, False))
+            menu.add_command(label="Show all unit journal entries", command=lambda: self.open_unit_detail(connection, namespace, unit, True))
+            menu.add_separator()
+        menu.add_command(label="Copy selected", command=self.copy_selected)
+        menu.add_command(label="Copy all", command=self.copy_all)
+        menu.add_command(label="Select all", command=self.select_all)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+            menu.destroy()
+
+    def open_unit_detail(self, connection, namespace, unit, journal):
+        # Use the host and namespace of the displayed entry, not current filters.
+        host = connection[0] + (":" + str(connection[1]) if connection[1] else "") if connection else "Local"
+        if journal:
+            cmd = ["journalctl", "--no-pager", "--all", "--unit=" + unit]
+            if namespace != "Default":
+                cmd.append("--namespace=" + namespace)
+        else:
+            cmd = ["systemctl", "--no-pager", "--full", "status", "--", unit]
+        win = tk.Toplevel(self.root)
+        win.title(("Unit journal" if journal else "Unit status") + " - " + unit + " - " + host)
+        win.geometry("950x600")
+        status = tk.StringVar(value="Reading " + ("all retained journal entries..." if journal else "current status..."))
+        ttk.Label(win, textvariable=status, padding=6).pack(fill="x")
+        frame = ttk.Frame(win, padding=6)
+        frame.pack(fill="both", expand=True)
+        view = tk.Text(frame, wrap="none", font=self.log_font, state="disabled")
+        bg, fg = ("#171a20", "#d9dce1") if self.dark else ("#ffffff", "#202020")
+        view.configure(background=bg, foreground=fg)
+        sy = ttk.Scrollbar(frame, command=view.yview)
+        sx = ttk.Scrollbar(frame, orient="horizontal", command=view.xview)
+        view.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
+        view.grid(row=0, column=0, sticky="nsew")
+        sy.grid(row=0, column=1, sticky="ns")
+        sx.grid(row=1, column=0, sticky="ew")
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        ttk.Button(win, text="Copy all", command=lambda: self.clipboard(view.get("1.0", "end-1c"))).pack(anchor="e", padx=6, pady=6)
+        def select_all(event):
+            view.tag_add("sel", "1.0", "end-1c")
+            return "break"
+        view.bind("<Control-a>", select_all)
+        results = queue.Queue()
+        def worker():
+            try:
+                result = Remote.run(connection, cmd, timeout=120 if journal else 20)
+                results.put((result.stdout + ("\n" + result.stderr if result.stderr else ""), result.returncode))
+            except Exception as exc:
+                results.put((str(exc), -1))
+        def poll():
+            try:
+                output, rc = results.get_nowait()
+            except queue.Empty:
+                win.after(100, poll)
+                return
+            view.configure(state="normal")
+            view.insert("1.0", output or "No output.")
+            view.configure(state="disabled")
+            status.set("Complete" if rc == 0 else "Command exit code: " + str(rc) + " (see output)")
+        threading.Thread(target=worker, daemon=True).start()
+        win.after(100, poll)
 
     def open_connection(self):
         if self.connection_pending:
@@ -895,8 +970,8 @@ class App:
         self.warning_count.set("Warnings: —")
         def worker():
             try:
-                rows = read_file(path, count, search, first, cmd) if source == "File" else read_journal(cmd, connection, show_user, user_names)
-                prepared = [(line, tag, tuple(LnavColors.spans(line))) for line, tag in rows]
+                rows = [(line, tag, None) for line, tag in read_file(path, count, search, first, cmd)] if source == "File" else read_journal(cmd, connection, show_user, user_names, include_unit=True)
+                prepared = [(line, tag, tuple(LnavColors.spans(line)), unit) for line, tag, unit in rows]
                 self.results.put((generation, prepared, None))
             except Exception as exc:
                 self.results.put((generation, [], str(exc)))
@@ -952,6 +1027,7 @@ class App:
                 self.refresh()
                 self.root.after(100, self.poll)
                 return
+            self.line_units.clear()
             if error:
                 self.display_context = None
                 self.busy = False
@@ -984,9 +1060,13 @@ class App:
         deadline = time.monotonic() + .015
         self.view.configure(state="normal")
         while offset < len(rows):
-            line, tag, spans = rows[offset]
+            line, tag, spans, unit = rows[offset]
             start = self.view.index("end-1c")
             self.view.insert("end", line+"\n", tag)
+            if unit:
+                first_line = int(start.split(".")[0])
+                for number in range(first_line, first_line + line.count("\n") + 1):
+                    self.line_units[number] = unit
             for a, b, style in spans:
                 self.view.tag_add("syntax_" + style, f"{start}+{a}c", f"{start}+{b}c")
             errors += tag == "error"
