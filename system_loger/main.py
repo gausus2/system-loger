@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.12"
+VERSION = "0.1.13"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Prefer the system default terminal and use the verified single command argument."
+VERSION_NOTE = "Open log activates File mode; Source offers only System, Kernel and User."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 NAV_HINT = "e / E: Error    w / W: Warning    i / I: Notice    (Next / Previous)"
 
@@ -467,7 +467,7 @@ class App:
         ttk.Button(hostbar, text="Local", command=lambda: self.set_connection(None)).pack(side="right", padx=4)
         toolbar = ttk.Frame(root, padding=8)
         toolbar.pack(fill="x")
-        fields = [("Source", self.source, ["System", "Kernel", "User", "File"], 10),
+        fields = [("Source", self.source, ["System", "Kernel", "User"], 10),
                   ("Boot", self.boot, ["All", "0", "-1", "-2", "-3"], 6),
                   ("Since", self.since, self.time_choices, 22),
                   ("Priority", self.priority, ["All", "emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"], 9),
