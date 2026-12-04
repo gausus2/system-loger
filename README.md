@@ -19,7 +19,18 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Version 0.1.0 is an initial runnable prototype, not yet GUI-tested. It includes system/kernel/user journal queries, namespace/unit/boot/time/priority filters, regex search, text and gzip log files, copy and export, and optional three-second refresh. True streaming live follow, full application themes, detail views, saved profiles, file boot filters and Debian packaging are planned. Journal priority filtering uses native journal metadata; embedded WARP levels are currently used for display. File mode uses only the file, search and line-count settings.
+Current version: **0.1.01** (2026-12-04).
+
+Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
+
+## Version history
+
+| Version | Date | Changes |
+| --- | --- | --- |
+| 0.1.01 | 2026-12-04 | Preserve the current milestone; add version, date, installed commit and revision-specific README link to Settings. |
+| 0.1.0 | Initial prototype | Initial journal viewer and subsequent development leading to the first numbered milestone. |
+
+Increment the final two-digit version component for each subsequent version (0.1.02, 0.1.03, etc.). Update the version date and short change description in the application and this history. The installer records the actual Git commit and its date.
 
 ## Install (Ubuntu / Debian)
 
