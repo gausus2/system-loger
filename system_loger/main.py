@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons
 
-VERSION = "0.1.23"
+VERSION = "0.1.24"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Automatically load a short journal interval when a timeline message is not displayed."
+VERSION_NOTE = "Fix timeline message matching by retaining complete sender metadata."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
