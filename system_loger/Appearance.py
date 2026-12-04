@@ -58,6 +58,7 @@ class GuiTheme:
         self.style.theme_use(self.native if native else ("LogerDark" if dark else "LogerLight"))
         self.style.configure("Error.TLabel", foreground="#ff8585" if dark else "#a00000")
         self.style.configure("Warning.TLabel", foreground="#e8c46d" if dark else "#805200")
+        self.style.configure("Notice.TLabel", foreground="#9fc5ff" if dark else "#315ca8")
         bg = self.native_bg if native else ("#26292e" if dark else "#eeeeee")
         fg = self.native_fg if native else ("#e2e5e9" if dark else "#202020")
         field = self.native_field if native else ("#191c21" if dark else "#ffffff")
