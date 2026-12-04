@@ -16,9 +16,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.04"
+VERSION = "0.1.05"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Add shared zoom and syntax highlighting to unit status and journal windows."
+VERSION_NOTE = "Add lnav-style e/E and w/W navigation between errors and warnings."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -538,6 +538,7 @@ class App:
         self.view.bind("<Control-Button-4>", lambda e: self.zoom(1))
         self.view.bind("<Control-Button-5>", lambda e: self.zoom(-1))
         self.view.bind("<Control-MouseWheel>", self.zoom_wheel)
+        self.bind_severity_navigation(self.view, self.status, main=True)
         footer = ttk.Frame(root, padding=4)
         footer.pack(fill="x")
         ttk.Button(footer, text="Settings", command=self.open_settings).pack(side="right")
@@ -615,6 +616,7 @@ class App:
         view.bind("<Control-Button-4>", lambda e: self.zoom(1))
         view.bind("<Control-Button-5>", lambda e: self.zoom(-1))
         view.bind("<Control-MouseWheel>", self.zoom_wheel)
+        self.bind_severity_navigation(view, status)
         results = queue.Queue()
         def worker():
             try:
@@ -916,6 +918,45 @@ class App:
     def refresh_namespaces(self):
         names = self.remote_namespaces if self.connection else discover_namespaces()
         self.namespace_menu.configure(values=["Default", "*"] + names)
+
+    def bind_severity_navigation(self, view, status, main=False):
+        # Bind only to the log text, never to search or settings entries.
+        for key, tag, backwards in (("e", "error", False), ("E", "error", True),
+                                    ("w", "warning", False), ("W", "warning", True)):
+            view.bind("<KeyPress-" + key + ">",
+                      lambda event, t=tag, b=backwards: self.jump_severity(view, status, t, b, main))
+
+    def jump_severity(self, view, status, tag, backwards, main=False):
+        if main and self.busy:
+            return "break"
+        if main and self.live:
+            self.toggle_live()
+        # Start at the selected entry or text cursor; skip the current line.
+        origin = view.index("insert linestart")
+        if backwards:
+            match = view.tag_prevrange(tag, origin, "1.0")
+        else:
+            match = view.tag_nextrange(tag, origin + " +1line", "end")
+        if not match:
+            status.set("No " + ("previous " if backwards else "next ") + tag + " in displayed log")
+            return "break"
+        start, end = match
+        # Adjacent entries with the same severity form one Tk tag range.
+        # Jump one physical line at a time, even inside a merged range.
+        if backwards:
+            last = view.index(end + " -1c linestart")
+            limit = view.index(origin + " -1line linestart")
+            target = last if view.compare(last, "<=", limit) else limit
+        else:
+            limit = view.index(origin + " +1line linestart")
+            target = start if view.compare(start, ">=", limit) else limit
+        view.tag_remove("sel", "1.0", "end")
+        view.tag_add("sel", target, target + " lineend")
+        view.mark_set("insert", target)
+        view.see(target)
+        view.focus_set()
+        status.set(("Previous " if backwards else "Next ") + tag + " — line " + target.split(".")[0])
+        return "break"
 
     def zoom(self, step):
         size = abs(self.log_font.cget("size"))
