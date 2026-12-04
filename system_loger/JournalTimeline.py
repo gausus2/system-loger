@@ -49,11 +49,11 @@ class Timeline(ttk.Frame):
         ttk.Label(header, text="Errors", style="Error.TLabel").pack(side="left", padx=10)
         ttk.Label(header, text="Warnings", style="Warning.TLabel").pack(side="left")
         ttk.Label(header, text="Boot (approx.)", foreground=self.green).pack(side="left", padx=10)
-        self.canvas = tk.Canvas(self, height=150, background=self.bg, highlightthickness=0)
+        self.canvas = tk.Canvas(self, height=195, background=self.bg, highlightthickness=0)
         self.canvas.pack(fill="x")
         self.canvas.bind("<Configure>", lambda e: self.draw())
         self.canvas.bind("<Button-1>", self.click)
-        self.hint = tk.StringVar(value="Click a time interval to inspect messages.")
+        self.hint = tk.StringVar(value="Click an error/warning interval or a boot marker.")
         ttk.Label(self, textvariable=self.hint).pack(anchor="w")
         self.app = app
         self.connection = parent.connection
@@ -62,7 +62,7 @@ class Timeline(ttk.Frame):
     def set_data(self, data):
         self.data = data
         self.selected = None
-        self.hint.set("Click a time interval to inspect messages.")
+        self.hint.set("Click an error/warning interval or a boot marker.")
         self.draw()
 
     def draw(self):
@@ -72,7 +72,7 @@ class Timeline(ttk.Frame):
             return
         start, end, step, bins, firsts, boots = self.data
         w, h = c.winfo_width(), c.winfo_height()
-        left, right, top, bottom = 45, w-12, 10, h-30
+        left, right, top, bottom = 45, w-12, 10, h-75
         if right <= left or bottom <= top:
             return
         values = [(sum(v for (l, _, _), v in b.items() if l <= 3), sum(v for (l, _, _), v in b.items() if l == 4)) for b in bins]
@@ -92,21 +92,52 @@ class Timeline(ttk.Frame):
                 c.create_rectangle(x+1,bottom-(e+y)*scale,x+max(0.5,width-1),bottom-e*scale,fill=self.yellow,outline="")
             if i == self.selected:
                 c.create_rectangle(x,top,x+width,bottom,outline=self.fg,width=2)
+        # Separate boot strip, sharing the same horizontal time scale.
+        boot_top, boot_bottom = bottom+9, bottom+43
+        c.create_text(left-5, boot_bottom-10, text="Boot", anchor="e", fill=self.green)
+        c.create_line(left, boot_bottom, right, boot_bottom, fill="#777777")
+        self.boot_bounds = (boot_top, boot_bottom+3)
+        self.boot_positions = []
+        label_end = left-6
         for stamp in boots:
             x = left + (right-left)*(stamp-start)/(end-start)
-            c.create_line(x, top, x, bottom, fill=self.green, width=2)
-            c.create_polygon(x-4, top, x+4, top, x, top+6, fill=self.green, outline="")
+            self.boot_positions.append((x, stamp))
+            c.create_line(x, boot_top+15, x, boot_bottom, fill=self.green, width=2)
+            c.create_polygon(x-4, boot_top+15, x+4, boot_top+15, x, boot_top+21, fill=self.green, outline="")
+            label = datetime.datetime.fromtimestamp(stamp).strftime("%H:%M:%S")
+            item = c.create_text(x, boot_top, text=label, anchor="n", fill=self.green)
+            x1, _, x2, _ = c.bbox(item)
+            shift = max(0, left-x1) - max(0, x2-right)
+            if shift:
+                c.move(item, shift, 0)
+                x1, _, x2, _ = c.bbox(item)
+            if x1 < label_end+6:
+                c.delete(item)
+            else:
+                label_end = x2
+        if not boots:
+            c.create_text(left+6, boot_top+15, text="No boot markers in this period", anchor="w", fill=self.fg)
         for i in range(5):
             f=i/4
             stamp=start+(end-start)*f
             fmt="%d/%m %H:%M" if end-start>=86400 else "%H:%M:%S" if end-start<3600 else "%H:%M"
-            c.create_text(left+(right-left)*f,bottom+14,text=datetime.datetime.fromtimestamp(stamp).strftime(fmt),fill=self.fg,anchor="w" if i==0 else "e" if i==4 else "center")
+            c.create_text(left+(right-left)*f,boot_bottom+15,text=datetime.datetime.fromtimestamp(stamp).strftime(fmt),fill=self.fg,anchor="w" if i==0 else "e" if i==4 else "center")
         self.bounds = (left,right,top,bottom)
 
     def click(self, event):
         if not self.data or not hasattr(self,"bounds"):
             return
         left,right,top,bottom=self.bounds
+        if left-4 <= event.x <= right+4 and self.boot_bounds[0] <= event.y <= self.boot_bounds[1]:
+            if self.boot_positions:
+                x, stamp = min(self.boot_positions, key=lambda item: abs(item[0]-event.x))
+                if abs(x-event.x) <= 16:
+                    self.hint.set("Boot (approx.): " + datetime.datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M:%S"))
+                else:
+                    self.hint.set("Click a green boot marker to show its date and time.")
+            else:
+                self.hint.set("No boot markers in this period.")
+            return
         if not (left <= event.x <= right and top <= event.y <= bottom):
             return
         start,end,step,bins,firsts,boots=self.data
