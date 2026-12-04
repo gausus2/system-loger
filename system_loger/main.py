@@ -1171,7 +1171,7 @@ class App:
 
     def set_log_header(self, journal, monotonic, show_user):
         if journal:
-            boot = f"{'Boot time (h:m:s.us)':20}" if monotonic else ""
+            boot = f"{'Boot time (h:m:s.us)':21}" if monotonic else ""
             sender = "User / Unit / Process: Message" if show_user else "Unit / Process: Message"
             label = f"{boot}{'Date / Time':19}  {'Level':6}  {sender}"
         else:
