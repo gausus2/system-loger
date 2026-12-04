@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.15** (2026-12-04).
+Current version: **0.1.16** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.16 | 2026-12-04 | Add persistent GUI scaling, GUI/log font sizes, display information and optional system-theme toolbar icons. |
 | 0.1.15 | 2026-12-04 | Color severity shortcut hints and emphasize the displayed entry count in the status bar. |
 | 0.1.14 | 2026-12-04 | Move Open log above Source and the active host indicator to the bottom status bar. |
 | 0.1.13 | 2026-12-04 | Remove File from selectable source choices; Open log still activates File mode automatically. |
@@ -100,3 +101,7 @@ With focus in the log text, press `e` for the next error, `E` (Shift+e) for the 
 Right-click a system service journal entry and choose **Edit service (override)** or **Edit service (--force)**. After confirmation, System Loger opens an interactive terminal on the same host, using sudo for local/non-root SSH connections and direct systemctl for explicit root SSH connections. The editor can modify systemd configuration; --force allows creation of a missing unit. System Loger does not automatically restart the service. Cancel in the editor without saving to discard changes. Requires a configured default terminal launcher and appropriate authorization. Debian/Ubuntu uses the x-terminal-emulator system alternative first; xdg-terminal-exec and XFCE's exo-open are fallbacks when unavailable. Monitoring remains read-only by default.
 
 The Source menu offers System, Kernel and User. Use **Open log** to select a file; Source then displays File automatically. Select a journal source again to return to journal mode.
+
+### Display and icons
+
+Settings provides GUI and log themes, GUI/log font sizes (System or 8–24 pt), GUI scaling (Auto or 100–200%) and system icons (System or None). Auto uses Tk's startup DPI; manual percentages are relative to 96 DPI. Tk scaling affects point-sized fonts; fixed pixel dimensions and per-monitor DPI changes are not fully handled by Tk 8.6. Settings displays screen size and effective Tk DPI/scaling. Ctrl+0 resets log zoom to the selected default. Small toolbar icons use the detected desktop icon theme via GTK 3 if its Python bindings are already installed, otherwise a best-effort PNG lookup. Missing icons fall back to text-only buttons. No new required packages.
