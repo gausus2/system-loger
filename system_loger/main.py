@@ -18,9 +18,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.08"
+VERSION = "0.1.09"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Add explicit terminal-based systemctl edit and edit --force actions for services."
+VERSION_NOTE = "Fix interactive service editor terminal launch and report terminal startup errors."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 NAV_HINT = "e / E: Error    w / W: Warning    i / I: Notice    (Next / Previous)"
 
@@ -590,7 +590,7 @@ class App:
         # Never use the background, read-only SSH transport for editing.
         if not re.fullmatch(r"[A-Za-z0-9_:@.\\-]+\.service", unit) or unit.startswith("-"):
             return
-        terminal = next((name for name in ("x-terminal-emulator", "xfce4-terminal", "xterm") if shutil.which(name)), None)
+        terminal = next((name for name in ("xfce4-terminal", "xterm", "gnome-terminal", "x-terminal-emulator") if shutil.which(name)), None)
         if not terminal:
             messagebox.showerror("Edit service", "No supported terminal emulator found.", parent=self.root)
             return
@@ -621,14 +621,33 @@ class App:
         shell = ["sh", "-c", script, "system-loger"] + argv
         try:
             if terminal == "xfce4-terminal":
-                launch = [terminal, "--execute"] + shell
-            elif terminal == "x-terminal-emulator" and "xfce4-terminal" in str(Path(shutil.which(terminal)).resolve()):
-                launch = [terminal, "--execute"] + shell
-            else:
+                launch = [terminal, "--disable-server", "--hold", "--command", shlex.join(shell)]
+            elif terminal == "gnome-terminal":
+                launch = [terminal, "--wait", "--"] + shell
+            elif terminal == "xterm":
                 launch = [terminal, "-e"] + shell
-            subprocess.Popen(launch, start_new_session=True)
+            else:
+                launch = [terminal, "-e", shlex.join(shell)]
+            process = subprocess.Popen(launch, start_new_session=True,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                       text=True, errors="replace")
         except OSError as exc:
             messagebox.showerror("Edit service", str(exc), parent=self.root)
+            return
+        results = queue.Queue()
+        def watch_terminal():
+            _, stderr = process.communicate()
+            results.put((process.returncode, stderr))
+        def check_terminal():
+            try:
+                rc, stderr = results.get_nowait()
+            except queue.Empty:
+                self.root.after(250, check_terminal)
+                return
+            if rc != 0 and stderr.strip():
+                messagebox.showerror("Terminal startup / exit", stderr.strip(), parent=self.root)
+        threading.Thread(target=watch_terminal, daemon=True).start()
+        self.root.after(250, check_terminal)
 
     def open_unit_detail(self, connection, namespace, unit, journal):
         # Use the host and namespace of the displayed entry, not current filters.
