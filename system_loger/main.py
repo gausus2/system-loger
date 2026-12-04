@@ -17,11 +17,11 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from .JournalUnitTypes import display_sender, manager_unit_label, unit_type
 from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
-from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
+from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons
 
-VERSION = "0.1.15"
+VERSION = "0.1.16"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Color severity shortcut hints and emphasize the entry count in the status bar."
+VERSION_NOTE = "Add configurable GUI scaling, font sizes and small system-theme toolbar icons."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -419,6 +419,12 @@ class App:
         self.saved_connections = Remote.load_connections()
         self.connection_generation = 0
         config = Appearance.load()
+        self.appearance = config
+        self.auto_scale = float(root.tk.call("tk", "scaling"))
+        self.system_fonts = {name: tkfont.nametofont(name).cget("size") for name in tkfont.names(root) if name.startswith("Tk")}
+        self.icon_buttons = []
+        self.icons = None
+        self.apply_display_settings()
         self.theme_mode = tk.StringVar(value=config["log"])
         self.gui_mode = tk.StringVar(value=config["gui"])
         self.system_dark = system_dark_theme(root)
@@ -458,12 +464,13 @@ class App:
         self.status = tk.StringVar(value="Ready")
         hostbar = ttk.Frame(root, padding=(8, 5, 8, 0))
         hostbar.pack(fill="x")
-        ttk.Button(hostbar, text="Open log", command=self.open_file).pack(side="left")
+        self.icon_button(hostbar, "Open log", "document-open", self.open_file).pack(side="left")
         self.ssh_menu = tk.Menu(hostbar, tearoff=False)
         ssh_button = ttk.Menubutton(hostbar, text="SSH...", menu=self.ssh_menu)
+        self.icon_buttons.append((ssh_button, "network-server"))
         ssh_button.pack(side="right")
         self.refresh_ssh_menu()
-        ttk.Button(hostbar, text="Local", command=lambda: self.set_connection(None)).pack(side="right", padx=4)
+        self.icon_button(hostbar, "Local", "computer", lambda: self.set_connection(None)).pack(side="right", padx=4)
         toolbar = ttk.Frame(root, padding=8)
         toolbar.pack(fill="x")
         fields = [("Source", self.source, ["System", "Kernel", "User"], 10),
@@ -513,14 +520,15 @@ class App:
         for label, fn in (("Refresh", self.refresh),
                           ("Copy all", self.copy_all), ("Export", self.export),
                           ):
-            ttk.Button(bar, text=label, command=fn).pack(side="left", padx=2)
+            self.icon_button(bar, label, {"Refresh": "view-refresh", "Copy all": "edit-copy", "Export": "document-save"}[label], fn).pack(side="left", padx=2)
         ttk.Checkbutton(bar, text="Colors", variable=self.syntax_colors, command=self.apply_theme).pack(side="left", padx=2)
-        self.live_button = ttk.Button(bar, text="Auto refresh", command=self.toggle_live)
+        self.live_button = self.icon_button(bar, "Auto refresh", "media-playback-start", self.toggle_live)
         self.live_button.pack(side="left", padx=2)
         panel = ttk.Frame(root)
         panel.pack(fill="both", expand=True, padx=8)
         self.log_font = tkfont.nametofont("TkFixedFont").copy()
-        self.default_font_size = abs(self.log_font.cget("size"))
+        self.default_font_size = self.log_font.cget("size")
+        self.apply_display_settings()
         self.view = tk.Text(panel, wrap="none", font=self.log_font, undo=False)
         sy = ttk.Scrollbar(panel, command=self.view.yview)
         sx = ttk.Scrollbar(panel, orient="horizontal", command=self.view.xview)
@@ -544,8 +552,8 @@ class App:
         self.bind_severity_navigation(self.view, self.status, main=True)
         footer = ttk.Frame(root, padding=4)
         footer.pack(fill="x")
-        ttk.Button(footer, text="Settings", command=self.open_settings).pack(side="right")
-        ttk.Button(footer, text="System Status", command=lambda: SystemStatus.StatusWindow(self)).pack(side="right", padx=4)
+        self.icon_button(footer, "Settings", "preferences-system", self.open_settings).pack(side="right")
+        self.icon_button(footer, "System Status", "utilities-system-monitor", lambda: SystemStatus.StatusWindow(self)).pack(side="right", padx=4)
         self.error_count = tk.StringVar(value="Errors: —")
         self.warning_count = tk.StringVar(value="Warnings: —")
         ttk.Label(footer, textvariable=self.warning_count, padding=4, style="Warning.TLabel").pack(side="right")
@@ -559,6 +567,7 @@ class App:
         self.make_nav_hint(root).pack(fill="x")
         self.gui_theme.apply(self.gui_mode.get(), self.system_dark)
         self.apply_theme()
+        self.refresh_icons()
         root.after(100, self.poll)
         self.load_units()
         self.refresh()
@@ -1052,8 +1061,8 @@ class App:
         return "break"
 
     def zoom(self, step):
-        size = abs(self.log_font.cget("size"))
-        size = self.default_font_size if step == 0 else max(6, min(36, size + step))
+        current = self.log_font.cget("size")
+        size = self.default_font_size if step == 0 else (1 if current > 0 else -1) * max(6, min(36, abs(current) + step))
         self.log_font.configure(size=size)
         return "break"
 
@@ -1107,6 +1116,38 @@ class App:
                 view.tag_configure(name, foreground=fg)
         view.tag_raise("sel")
 
+    def apply_display_settings(self):
+        cfg = self.appearance
+        scale = self.auto_scale if cfg["scale"] == "Auto" else 96 / 72 * int(cfg["scale"][:-1]) / 100
+        self.root.tk.call("tk", "scaling", scale)
+        for name, original in self.system_fonts.items():
+            font = tkfont.nametofont(name)
+            if name == "TkFixedFont":
+                value = cfg["log_size"]
+            else:
+                value = cfg["gui_size"]
+            font.configure(size=original if value == "System" else int(value))
+        if hasattr(self, "log_font"):
+            self.default_font_size = tkfont.nametofont("TkFixedFont").cget("size")
+            self.log_font.configure(size=self.default_font_size)
+        if hasattr(self, "unit_font"):
+            self.unit_font.configure(size=max(8, abs(tkfont.nametofont("TkDefaultFont").cget("size")) - 2))
+        if hasattr(self, "status_font"):
+            self.status_font.configure(size=tkfont.nametofont("TkDefaultFont").cget("size"))
+
+    def icon_button(self, parent, label, icon, command):
+        button = ttk.Button(parent, text=label, command=command)
+        self.icon_buttons.append((button, icon))
+        return button
+
+    def refresh_icons(self):
+        if self.appearance["icons"] == "System" and self.icons is None:
+            self.icons = DesktopIcons.Icons(self.root)
+        size = max(12, min(32, round(12 * float(self.root.tk.call("tk", "scaling")))))
+        for button, name in self.icon_buttons:
+            image = self.icons.get(name, size) if self.appearance["icons"] == "System" else None
+            button.configure(image=image if image is not None else "", compound="left")
+
     def open_settings(self):
         dialog = tk.Toplevel(self.root)
         dialog.title("Settings")
@@ -1124,22 +1165,41 @@ class App:
         ttk.Separator(frame).grid(row=5, column=0, columnspan=2, sticky="ew", pady=4)
         gui = tk.StringVar(value=self.gui_mode.get())
         log = tk.StringVar(value=self.theme_mode.get())
-        for row, (label, value) in enumerate((("GUI theme", gui), ("Log theme", log)), start=6):
-            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=5, pady=6)
-            ttk.Combobox(frame, textvariable=value, values=Appearance.MODES, state="readonly", width=14).grid(row=row, column=1, padx=5)
+        icons = tk.StringVar(value=self.appearance["icons"])
+        gui_size = tk.StringVar(value=self.appearance["gui_size"])
+        scale = tk.StringVar(value=self.appearance["scale"])
+        log_size = tk.StringVar(value=self.appearance["log_size"])
+        fields = (("GUI theme", gui, Appearance.MODES),
+                  ("Icon theme", icons, ("System", "None")),
+                  ("GUI font size (pt)", gui_size, Appearance.SIZES),
+                  ("GUI scaling", scale, Appearance.SCALES),
+                  ("Log theme", log, Appearance.MODES),
+                  ("Log font size (pt)", log_size, Appearance.SIZES))
+        for row, (label, value, choices) in enumerate(fields, start=6):
+            ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=5, pady=3)
+            ttk.Combobox(frame, textvariable=value, values=choices, state="readonly", width=14).grid(row=row, column=1, padx=5)
+        dpi = self.root.winfo_fpixels("1i")
+        ttk.Label(frame, text=f"Display: {self.root.winfo_screenwidth()} × {self.root.winfo_screenheight()} | Tk DPI: {dpi:.0f} | Tk scaling: {dpi/72:.2f}").grid(row=12, column=0, columnspan=2, sticky="w", pady=6)
+        if self.icons:
+            ttk.Label(frame, text="System icon theme: " + self.icons.theme).grid(row=13, column=0, columnspan=2, sticky="w")
+        ttk.Label(frame, text="Scaling uses Tk DPI and font settings; some fixed pixel spacing may not scale.", wraplength=440).grid(row=14, column=0, columnspan=2, sticky="w", pady=4)
         def apply():
-            self.gui_mode.set(gui.get())
-            self.theme_mode.set(log.get())
-            self.theme()
+            options = dict(icons=icons.get(), gui_size=gui_size.get(), scale=scale.get(), log_size=log_size.get())
             try:
-                Appearance.save(gui.get(), log.get())
+                Appearance.save(gui.get(), log.get(), **options)
             except OSError as exc:
                 messagebox.showerror("Settings", str(exc), parent=dialog)
                 return
+            self.appearance.update(options)
+            self.gui_mode.set(gui.get())
+            self.theme_mode.set(log.get())
+            self.apply_display_settings()
+            self.theme()
+            self.refresh_icons()
             dialog.destroy()
-        ttk.Button(frame, text="AI Diagnostics...", command=lambda: AIDiagnostics.save_settings(dialog, self)).grid(row=8, column=0, columnspan=2, pady=8)
-        ttk.Button(frame, text="Cancel", command=dialog.destroy).grid(row=9, column=0, pady=8)
-        ttk.Button(frame, text="Apply", command=apply).grid(row=9, column=1, pady=8)
+        ttk.Button(frame, text="AI Diagnostics...", command=lambda: AIDiagnostics.save_settings(dialog, self)).grid(row=15, column=0, columnspan=2, pady=6)
+        ttk.Button(frame, text="Cancel", command=dialog.destroy).grid(row=16, column=0, pady=6)
+        ttk.Button(frame, text="Apply", command=apply).grid(row=16, column=1, pady=6)
         dialog.grab_set()
 
     def theme(self):
