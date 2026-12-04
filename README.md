@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.11** (2026-12-04).
+Current version: **0.1.12** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.12 | 2026-12-04 | Prefer Debian/Ubuntu system default terminal with a single command argument; remove session and output redirection from terminal launch. |
 | 0.1.11 | 2026-12-04 | Pass service edit commands directly to the default terminal launcher and suppress Python SyntaxWarning in its child environment. |
 | 0.1.10 | 2026-12-04 | Use the preferred desktop/system terminal launcher rather than selecting a terminal emulator by name. |
 | 0.1.09 | 2026-12-04 | Prefer direct XFCE terminal launch and display terminal startup diagnostics. |
@@ -93,4 +94,4 @@ With focus in the log text, press `e` for the next error, `E` (Shift+e) for the 
 
 ### Optional service editing
 
-Right-click a system service journal entry and choose **Edit service (override)** or **Edit service (--force)**. After confirmation, System Loger opens an interactive terminal on the same host, using sudo for local/non-root SSH connections and direct systemctl for explicit root SSH connections. The editor can modify systemd configuration; --force allows creation of a missing unit. System Loger does not automatically restart the service. Cancel in the editor without saving to discard changes. Requires a configured default terminal launcher and appropriate authorization. XFCE uses its preferred TerminalEmulator via exo-open; other desktops use xdg-terminal-exec when available, or Debian's x-terminal-emulator alternative. Monitoring remains read-only by default.
+Right-click a system service journal entry and choose **Edit service (override)** or **Edit service (--force)**. After confirmation, System Loger opens an interactive terminal on the same host, using sudo for local/non-root SSH connections and direct systemctl for explicit root SSH connections. The editor can modify systemd configuration; --force allows creation of a missing unit. System Loger does not automatically restart the service. Cancel in the editor without saving to discard changes. Requires a configured default terminal launcher and appropriate authorization. Debian/Ubuntu uses the x-terminal-emulator system alternative first; xdg-terminal-exec and XFCE's exo-open are fallbacks when unavailable. Monitoring remains read-only by default.
