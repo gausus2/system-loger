@@ -24,7 +24,7 @@ def format_occurrence(bounds):
 
 def scan(connection, period, namespace, custom_since=None, user_mode=False, user_uid=None):
     cmd = ["journalctl", "--no-pager", "--all", "--output=json",
-           "--output-fields=PRIORITY,MESSAGE,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,_COMM"]
+           "--output-fields=PRIORITY,MESSAGE,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,_COMM,SYSLOG_PID,_PID,UNIT,OBJECT_SYSTEMD_UNIT,_TRANSPORT"]
     since = custom_since if custom_since is not None else PERIODS[period]
     if since:
         cmd.append("--since=" + since)
