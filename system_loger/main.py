@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons
 
-VERSION = "0.1.19"
+VERSION = "0.1.20"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Remove 80% and 90% scaling presets; keep custom scaling."
+VERSION_NOTE = "Fix Unit discovery and filtering for User logs."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -98,6 +98,9 @@ def discover_users(connection, namespace="Default"):
     return dict(sorted(users.items(), key=lambda item: (item[0] < 1000, item[1].casefold(), item[0])))
 
 
+USER_UNIT_FIELDS = ("_SYSTEMD_USER_UNIT", "USER_UNIT", "_SYSTEMD_UNIT", "UNIT", "OBJECT_SYSTEMD_USER_UNIT", "OBJECT_SYSTEMD_UNIT")
+
+
 def discover_units(source, namespace, connection=None, user_uid=None):
     """Combine installed, loaded and historical journal unit names."""
     found = {}
@@ -115,7 +118,7 @@ def discover_units(source, namespace, connection=None, user_uid=None):
         manager + ["list-unit-files", "--no-legend", "--no-pager"],
         manager + ["list-units", "--all", "--plain", "--no-legend", "--no-pager"],
     ]
-    fields = ("_SYSTEMD_USER_UNIT", "USER_UNIT") if source == "User" else ("_SYSTEMD_UNIT", "UNIT", "OBJECT_SYSTEMD_UNIT")
+    fields = USER_UNIT_FIELDS if source == "User" else ("_SYSTEMD_UNIT", "UNIT", "OBJECT_SYSTEMD_UNIT")
     if source == "User":
         commands = []  # Do not query the SSH login user manager for another UID.
     commands += [journal + ["--field=" + field] for field in fields]
@@ -157,14 +160,20 @@ def journal_command(source, boot, since, priority, unit, namespace, search, coun
                        ("namespace", namespace), ("grep", search)):
         if value and (key != "priority" or value != "All") and (key != "namespace" or value != "Default"):
             cmd.append("--"+key+"="+value)
-    for name in ([unit] if isinstance(unit, str) else unit):
-        if name:
-            if source == "User":
-                cmd.append("_SYSTEMD_USER_UNIT=" + name)
-            else:
-                cmd.append("--unit=" + name)
-    if source == "User" and user_uid is not None:
-        cmd.append("_UID=" + str(user_uid))
+    names = [name for name in ([unit] if isinstance(unit, str) else unit) if name]
+    if source == "User":
+        uid_match = ["_UID=" + str(user_uid)] if user_uid is not None else []
+        if names:
+            # OR across journal fields, AND with the selected UID in every group.
+            for index, field in enumerate(USER_UNIT_FIELDS):
+                if index:
+                    cmd.append("+")
+                cmd.extend(field + "=" + name for name in names)
+                cmd.extend(uid_match)
+        else:
+            cmd.extend(uid_match)
+    else:
+        cmd.extend("--unit=" + name for name in names)
     return cmd
 
 def read_journal(cmd, connection=None, show_user=False, user_names=None, include_unit=False, timeout=None):
