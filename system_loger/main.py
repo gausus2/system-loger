@@ -2,6 +2,7 @@
 import datetime
 import webbrowser
 import shutil
+import os
 import shlex
 from pathlib import Path
 import glob
@@ -18,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.09"
+VERSION = "0.1.10"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Fix interactive service editor terminal launch and report terminal startup errors."
+VERSION_NOTE = "Use the desktop or system preferred terminal for interactive service editing."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 NAV_HINT = "e / E: Error    w / W: Warning    i / I: Notice    (Next / Previous)"
 
@@ -590,9 +591,16 @@ class App:
         # Never use the background, read-only SSH transport for editing.
         if not re.fullmatch(r"[A-Za-z0-9_:@.\\-]+\.service", unit) or unit.startswith("-"):
             return
-        terminal = next((name for name in ("xfce4-terminal", "xterm", "gnome-terminal", "x-terminal-emulator") if shutil.which(name)), None)
-        if not terminal:
-            messagebox.showerror("Edit service", "No supported terminal emulator found.", parent=self.root)
+        desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower().split(":")
+        # Prefer the desktop user preference, then the system terminal interface.
+        if "xfce" in desktop and shutil.which("exo-open"):
+            terminal = "exo-open"
+        elif shutil.which("xdg-terminal-exec"):
+            terminal = "xdg-terminal-exec"
+        elif shutil.which("x-terminal-emulator"):
+            terminal = "x-terminal-emulator"
+        else:
+            messagebox.showerror("Edit service", "No default terminal launcher found (exo-open, xdg-terminal-exec or x-terminal-emulator).", parent=self.root)
             return
         edit = ["sudo", "systemctl", "edit"]
         if force:
@@ -620,14 +628,12 @@ class App:
         script = '"$@"; rc=$?; printf "\\nExit code: %s\\nPress Enter to close. " "$rc"; read -r _; exit "$rc"'
         shell = ["sh", "-c", script, "system-loger"] + argv
         try:
-            if terminal == "xfce4-terminal":
-                launch = [terminal, "--disable-server", "--hold", "--command", shlex.join(shell)]
-            elif terminal == "gnome-terminal":
-                launch = [terminal, "--wait", "--"] + shell
-            elif terminal == "xterm":
-                launch = [terminal, "-e"] + shell
+            if terminal == "exo-open":
+                launch = [terminal, "--launch", "TerminalEmulator", shlex.join(shell)]
+            elif terminal == "xdg-terminal-exec":
+                launch = [terminal, "--"] + shell
             else:
-                launch = [terminal, "-e", shlex.join(shell)]
+                launch = [terminal, "-e"] + shell
             process = subprocess.Popen(launch, start_new_session=True,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                        text=True, errors="replace")
@@ -644,8 +650,8 @@ class App:
             except queue.Empty:
                 self.root.after(250, check_terminal)
                 return
-            if rc != 0 and stderr.strip():
-                messagebox.showerror("Terminal startup / exit", stderr.strip(), parent=self.root)
+            if rc != 0:
+                messagebox.showerror("Terminal startup / exit", stderr.strip() or f"{terminal} exited with code {rc}.", parent=self.root)
         threading.Thread(target=watch_terminal, daemon=True).start()
         self.root.after(250, check_terminal)
 
