@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.23** (2026-12-04).
+Current version: **0.1.24** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.24 | 2026-12-04 | Include PID and unit metadata in status scans so timeline sender labels match the main journal. |
 | 0.1.23 | 2026-12-04 | Automatically adjust journal filters and load a short interval for missing timeline messages. |
 | 0.1.22 | 2026-12-04 | Add User Status with UID-filtered statistics, timeline, and AI Diagnostics. |
 | 0.1.21 | 2026-12-04 | Discover User units by streaming UID-filtered journal JSON metadata instead of field enumeration. |
