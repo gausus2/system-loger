@@ -8,17 +8,27 @@ from tkinter import ttk
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "system-loger" / "settings.json"
 MODES = ("System", "Light", "Dark")
 
+SCALES = ("Auto", "100%", "125%", "150%", "175%", "200%")
+SIZES = ("System",) + tuple(str(n) for n in range(8, 25))
+
 def load():
     try:
         data = json.loads(CONFIG.read_text(encoding="utf-8"))
-        return {key: data.get(key) if data.get(key) in MODES else "System" for key in ("gui", "log")}
-    except (OSError, ValueError, AttributeError):
-        return {"gui": "System", "log": "System"}
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    result = {key: data.get(key) if data.get(key) in MODES else "System" for key in ("gui", "log")}
+    for key, choices in (("scale", SCALES), ("gui_size", SIZES), ("log_size", SIZES), ("icons", ("System", "None"))):
+        result[key] = data.get(key) if data.get(key) in choices else choices[0]
+    return result
 
-def save(gui, log):
+def save(gui, log, **options):
     CONFIG.parent.mkdir(parents=True, exist_ok=True)
     temp = CONFIG.with_suffix(".tmp")
-    temp.write_text(json.dumps({"gui": gui, "log": log}, indent=2) + "\n", encoding="utf-8")
+    data = load()
+    data.update(gui=gui, log=log, **options)
+    temp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     temp.replace(CONFIG)
 
 class GuiTheme:
