@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.01** (2026-12-04).
+Current version: **0.1.02** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.02 | 2026-12-04 | Right-click system journal entries to inspect current unit status and all retained unit journal entries on the same host. |
 | 0.1.01 | 2026-12-04 | Preserve the current milestone; add version, date, installed commit and revision-specific README link to Settings. |
 | 0.1.0 | Initial prototype | Initial journal viewer and subsequent development leading to the first numbered milestone. |
 
@@ -66,3 +67,7 @@ Configure your own API key, model and response language under **Settings → AI 
 ### ChatGPT in your browser (no API key)
 
 In AI Diagnostics, review/edit the report and choose **Open ChatGPT (browser)**. The application copies the report and analysis instructions to your clipboard and opens ChatGPT. Paste and submit yourself. No API request is made, and no journal data is included in the browser URL. ChatGPT account limits apply. API analysis remains available separately.
+
+## Unit inspection
+
+Right-click an entry associated with a systemd system unit in System or Kernel journal mode to show its current status or all retained journal entries for that unit. The detail window uses the displayed entry's host and journal namespace; the main filters remain unchanged. Unit names come from journal metadata, not message text. User and File modes do not offer system-unit inspection. Commands are read-only; a nonzero systemctl status exit code may indicate an inactive or missing unit rather than a transport error.
