@@ -24,7 +24,7 @@ def format_occurrence(bounds):
 
 def scan(connection, period, namespace, custom_since=None, user_mode=False, user_uid=None):
     cmd = ["journalctl", "--no-pager", "--all", "--output=json",
-           "--output-fields=PRIORITY,MESSAGE,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,_COMM,SYSLOG_PID,_PID,UNIT,OBJECT_SYSTEMD_UNIT,_TRANSPORT"]
+           "--output-fields=PRIORITY,MESSAGE,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,_COMM,SYSLOG_PID,_PID,UNIT,OBJECT_SYSTEMD_UNIT,_TRANSPORT,_BOOT_ID"]
     since = custom_since if custom_since is not None else PERIODS[period]
     if since:
         cmd.append("--since=" + since)
@@ -41,6 +41,7 @@ def scan(connection, period, namespace, custom_since=None, user_mode=False, user
     events = Counter()
     canonical = {}
     first_stamp = last_stamp = None
+    boots = {}
     skipped = 0
     with Remote.stream(connection, cmd, timeout=120) as (lines, state):
         for line in lines:
@@ -56,6 +57,18 @@ def scan(connection, period, namespace, custom_since=None, user_mode=False, user
                     last_stamp = seconds if last_stamp is None else max(last_stamp, seconds)
                 except (KeyError, ValueError, TypeError, OverflowError, OSError):
                     stamp = None
+                # One estimated boot start per boot ID, using the earliest
+                # monotonic record available in this scan.
+                if stamp is not None:
+                    try:
+                        boot_id = item["_BOOT_ID"]
+                        mono = int(item["__MONOTONIC_TIMESTAMP"])
+                        if isinstance(boot_id, str) and boot_id and mono >= 0:
+                            previous = boots.get(boot_id)
+                            if previous is None or mono < previous[0]:
+                                boots[boot_id] = (mono, (stamp - mono) / 1e6)
+                    except (KeyError, ValueError, TypeError):
+                        pass
                 if level <= 4:
                     sender = display_sender(item)
                     msg = message_text(item.get("MESSAGE", ""))
@@ -85,7 +98,7 @@ def scan(connection, period, namespace, custom_since=None, user_mode=False, user
     else:
         failed = Remote.run(connection, ["systemctl", "--failed", "--no-pager", "--plain", "--no-legend"], timeout=15)
         failed_text = failed.stdout.strip() if failed.returncode == 0 else (failed.stderr.strip() or "Failed-unit check unavailable")
-    timeline = JournalTimeline.build(((stamp, *key, count) for (stamp, key), count in events.items()), first_stamp, last_stamp, since)
+    timeline = JournalTimeline.build(((stamp, *key, count) for (stamp, key), count in events.items()), first_stamp, last_stamp, since, [start for _, start in boots.values()])
     return counts, repeated, senders, occurrences, timeline, skipped, state["stderr"], failed_text
 
 class StatusWindow(tk.Toplevel):
