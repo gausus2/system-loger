@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.27** (2026-12-04).
+Current version: **0.1.28** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.28 | 2026-12-04 | Add Find (Ctrl+F), literal search, Next/Previous, Mark all and Match case in the displayed log. Rename Search / regex to Filter / regex. |
 | 0.1.27 | 2026-12-04 | Add fixed column headings above the main journal view, adapting to Boot time and User selection. |
 | 0.1.26 | 2026-12-04 | Format boot time as HHHH:MM:SS.ffffff, retaining microsecond precision and timeline navigation. |
 | 0.1.25 | 2026-12-04 | Add optional monotonic boot-time timestamps with microsecond precision to journal lines. |
@@ -126,3 +127,7 @@ Timeline double-click first searches the displayed journal. If missing, it selec
 **Boot time:** Toggle the checkbox to show the journal's `__MONOTONIC_TIMESTAMP` as hours:minutes:seconds and six fractional digits (HHHH:MM:SS.ffffff; hours continue beyond 24) at the far left of each journal entry, before the existing date/time. This is the recorded monotonic receipt time for that entry's boot (microseconds, not nanoseconds; suspend time is excluded). Works with local and SSH journals and binary journal files; plain text logs are unchanged. Unit journal windows use the setting when opened. Timeline jumps work with or without the prefix. Default is off.
 
 The main log view has a fixed header above the scrolling text. It follows the displayed journal format (including optional boot time and user prefix), horizontal scrolling, theme and log font size. Plain text files show a generic header. The header is not included in copied/exported log entries or severity counts.
+
+### Find in log
+
+Use **Find** in the status bar or **Ctrl+F** to open a non-modal search window. Typing literal text jumps to the first match. Next/Previous wrap around the displayed log; Enter/Shift+Enter navigate, Mark all highlights matches, Match case is optional, and Escape closes the window and removes highlighting. Opening Find stops auto refresh. Find searches only the currently displayed text without changing journal filters or re-reading the journal. The upper Filter / regex field remains a journal/file filter.
