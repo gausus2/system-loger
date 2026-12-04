@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons
 
-VERSION = "0.1.24"
+VERSION = "0.1.25"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Fix timeline message matching by retaining complete sender metadata."
+VERSION_NOTE = "Add optional monotonic boot-time timestamps to journal lines."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -192,7 +192,19 @@ def journal_command(source, boot, since, priority, unit, namespace, search, coun
         cmd.extend("--unit=" + name for name in names)
     return cmd
 
-def read_journal(cmd, connection=None, show_user=False, user_names=None, include_unit=False, timeout=None):
+def monotonic_prefix(item):
+    """Journal receipt time since boot, stored in integer microseconds."""
+    try:
+        value = int(item["__MONOTONIC_TIMESTAMP"])
+        if value >= 0:
+            seconds, micros = divmod(value, 1000000)
+            return f"[{seconds:10d}.{micros:06d}]  "
+    except (KeyError, TypeError, ValueError):
+        pass
+    return f"[{'--':>17}]  "
+
+
+def read_journal(cmd, connection=None, show_user=False, user_names=None, include_unit=False, timeout=None, monotonic=False):
     if show_user and user_names is None:
         user_names = {}
     if show_user and not user_names:
@@ -218,7 +230,8 @@ def read_journal(cmd, connection=None, show_user=False, user_names=None, include
                     uid = str(item.get("_UID", "?"))
                     name = user_names.get(uid)
                     user_prefix = f"[{name or ('UID ' + uid)}]  "
-                row = (f"{stamp}  {LEVELS[level]:6}  {user_prefix}{display_sender(item)}: {msg}", "error" if level <= 3 else "warning" if level == 4 else "notice" if level == 5 else "normal")
+                boot_time = monotonic_prefix(item) if monotonic else ""
+                row = (f"{boot_time}{stamp}  {LEVELS[level]:6}  {user_prefix}{display_sender(item)}: {msg}", "error" if level <= 3 else "warning" if level == 4 else "notice" if level == 5 else "normal")
                 if include_unit:
                     unit = manager_unit_label(item) or item.get("_SYSTEMD_UNIT")
                     if unit_type(unit) not in ("service", "mount", "socket", "timer", "target", "device", "swap", "path", "automount", "slice", "scope") or not re.fullmatch(r"[A-Za-z0-9_:@.\\-]+", unit or "") or unit.startswith("-"):
@@ -236,7 +249,7 @@ def is_journal_file(path):
         return stream.read(8) == b"LPKSHHRH"
 
 
-def read_file(path, count, search, first=False, journal_cmd=None):
+def read_file(path, count, search, first=False, journal_cmd=None, monotonic=False):
     from collections import deque
     from itertools import islice
     import gzip
@@ -244,7 +257,7 @@ def read_file(path, count, search, first=False, journal_cmd=None):
     if is_journal_file(path):
         if journal_cmd is None:
             journal_cmd = journal_command("File", "All", "", "All", (), "Default", search, count, first, file_path=path)
-        return read_journal(journal_cmd)
+        return read_journal(journal_cmd, monotonic=monotonic)
     pattern = re.compile(search, re.IGNORECASE) if search else None
     with open(path, "rb") as probe:
         compressed = probe.read(2) == b"\x1f\x8b"
@@ -457,6 +470,7 @@ class App:
         self.gui_theme = Appearance.GuiTheme(root)
         self.dark = self.system_dark if self.theme_mode.get() == "System" else self.theme_mode.get() == "Dark"
         self.syntax_colors = tk.BooleanVar(value=True)
+        self.monotonic_time = tk.BooleanVar(value=False)
         self.live = False
         self.live_job = None
         self.source = tk.StringVar(value="System")
@@ -548,6 +562,7 @@ class App:
                           ):
             self.icon_button(bar, label, {"Refresh": "view-refresh", "Copy all": "edit-copy", "Export": "document-save"}[label], fn).pack(side="left", padx=2)
         ttk.Checkbutton(bar, text="Colors", variable=self.syntax_colors, command=self.apply_theme).pack(side="left", padx=2)
+        ttk.Checkbutton(bar, text="Boot time", variable=self.monotonic_time, command=self.request_refresh).pack(side="left", padx=2)
         self.live_button = self.icon_button(bar, "Auto refresh", "media-playback-start", self.toggle_live)
         self.live_button.pack(side="left", padx=2)
         panel = ttk.Frame(root)
@@ -737,10 +752,11 @@ class App:
         view.bind("<Control-MouseWheel>", self.zoom_wheel)
         self.bind_severity_navigation(view, status)
         results = queue.Queue()
+        monotonic = self.monotonic_time.get()
         def worker():
             try:
                 if journal:
-                    rows = read_journal(cmd, connection, timeout=120)
+                    rows = read_journal(cmd, connection, timeout=120, monotonic=monotonic)
                     rc = 0
                 else:
                     result = Remote.run(connection, cmd, timeout=20)
@@ -1275,6 +1291,7 @@ class App:
         cmd = journal_command(source, self.boot.get(), self.since_value, self.priority.get(),
                               tuple(self.active_units), self.namespace.get(), search, count, first, self.until_value,
                               file_path=path if source == "File" else None, user_uid=self.selected_uid())
+        monotonic = self.monotonic_time.get()
         show_user = source == "User" and self.selected_uid() is None
         user_names = {str(uid): label.rsplit(" (", 1)[0] for label, uid in self.user_map.items() if not label.startswith("UID (")}
         self.display_context = (connection, self.namespace.get(), source)
@@ -1285,7 +1302,7 @@ class App:
         self.warning_count.set("Warnings: —")
         def worker():
             try:
-                rows = [(line, tag, None) for line, tag in read_file(path, count, search, first, cmd)] if source == "File" else read_journal(cmd, connection, show_user, user_names, include_unit=True)
+                rows = [(line, tag, None) for line, tag in read_file(path, count, search, first, cmd, monotonic=monotonic)] if source == "File" else read_journal(cmd, connection, show_user, user_names, include_unit=True, monotonic=monotonic)
                 prepared = [(line, tag, tuple(LnavColors.spans(line)), unit) for line, tag, unit in rows]
                 self.results.put((generation, prepared, None))
             except Exception as exc:
@@ -1480,7 +1497,9 @@ class App:
                     return self.load_jump_interval((connection, namespace, stamp, level, sender, message, True, None))
                 return "Message not found in the reloaded journal interval. It may no longer be accessible."
             pos = self.view.index(index + "+1c")
-            if self.view.index(index + " linestart") != index:
+            line_start = self.view.index(index + " linestart")
+            before = self.view.get(line_start, index)
+            if before and not re.fullmatch(r"\[(?: *\d+\.\d{6}| +--)\]  ", before):
                 continue
             body = self.view.get(index + f"+{len(prefix)}c", index + f"+{len(prefix) + len(expected) + 256}c")
             if context[2] == "User" and body.startswith("["):
@@ -1492,9 +1511,9 @@ class App:
             if self.live:
                 self.toggle_live()
             self.view.tag_remove("sel", "1.0", "end")
-            self.view.tag_add("sel", index, index + f"+{len(prefix)}c lineend")
-            self.view.mark_set("insert", index)
-            self.view.see(index)
+            self.view.tag_add("sel", line_start, index + f"+{len(prefix)}c lineend")
+            self.view.mark_set("insert", line_start)
+            self.view.see(line_start)
             self.root.deiconify()
             self.root.lift()
             self.view.focus_set()
