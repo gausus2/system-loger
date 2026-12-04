@@ -1,6 +1,8 @@
-"""System Loger: independent read-only Linux log viewer."""
+"""System Loger: Linux log viewer with optional explicit service editing."""
 import datetime
 import webbrowser
+import shutil
+import shlex
 from pathlib import Path
 import glob
 import re
@@ -16,9 +18,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.07"
+VERSION = "0.1.08"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Fix severity navigation across consecutive entries with the same priority."
+VERSION_NOTE = "Add explicit terminal-based systemctl edit and edit --force actions for services."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 NAV_HINT = "e / E: Error    w / W: Warning    i / I: Notice    (Next / Previous)"
 
@@ -569,6 +571,10 @@ class App:
             menu.add_command(label="Unit: " + unit, state="disabled")
             menu.add_command(label="Show unit status", command=lambda: self.open_unit_detail(connection, namespace, unit, False))
             menu.add_command(label="Show all unit journal entries", command=lambda: self.open_unit_detail(connection, namespace, unit, True))
+            if unit.endswith(".service"):
+                menu.add_separator()
+                menu.add_command(label="Edit service (override)...", command=lambda: self.edit_service(connection, unit, False))
+                menu.add_command(label="Edit service (--force)...", command=lambda: self.edit_service(connection, unit, True))
             menu.add_separator()
         menu.add_command(label="Copy selected", command=self.copy_selected)
         menu.add_command(label="Copy all", command=self.copy_all)
@@ -578,6 +584,45 @@ class App:
         finally:
             menu.grab_release()
         return "break"
+
+    def edit_service(self, connection, unit, force):
+        # An interactive terminal is required for the editor and sudo prompts.
+        # Never use the background, read-only SSH transport for editing.
+        if not re.fullmatch(r"[A-Za-z0-9_:@.\\-]+\.service", unit) or unit.startswith("-"):
+            return
+        terminal = next((name for name in ("x-terminal-emulator", "xfce4-terminal", "xterm") if shutil.which(name)), None)
+        if not terminal:
+            messagebox.showerror("Edit service", "No supported terminal emulator found.", parent=self.root)
+            return
+        edit = ["sudo", "systemctl", "edit"]
+        if force:
+            edit.append("--force")
+        edit += ["--", unit]
+        host = "Local"
+        if connection:
+            target, port = connection
+            host = target + (":" + str(port) if port else "")
+            if target.startswith("root@"):
+                edit = edit[1:]
+            argv = ["ssh", "-tt", "-o", "ConnectTimeout=5"]
+            if port:
+                argv += ["-p", str(port)]
+            argv += ["--", target, shlex.join(edit)]
+        else:
+            argv = edit
+        if not messagebox.askyesno("Edit service",
+                f"Host: {host}\nCommand: {shlex.join(edit)}\n\n"
+                "This can modify systemd configuration. Changes are saved only if you save in the editor. "
+                "The service will not be restarted automatically by System Loger. Continue?",
+                parent=self.root):
+            return
+        # Keep the terminal open until Enter so failures are visible.
+        script = '"$@"; rc=$?; printf "\\nExit code: %s\\nPress Enter to close. " "$rc"; read -r _; exit "$rc"'
+        shell = ["sh", "-c", script, "system-loger"] + argv
+        try:
+            subprocess.Popen([terminal, "-e"] + shell, start_new_session=True)
+        except OSError as exc:
+            messagebox.showerror("Edit service", str(exc), parent=self.root)
 
     def open_unit_detail(self, connection, namespace, unit, journal):
         # Use the host and namespace of the displayed entry, not current filters.
