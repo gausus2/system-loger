@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.29** (2026-12-04).
+Current version: **0.1.30** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.30 | 2026-12-04 | Add green estimated boot-time markers to System Status and User Status timelines. |
 | 0.1.29 | 2026-12-04 | Install a bundled application icon in the desktop icon theme and register it in the application menu. |
 | 0.1.28 | 2026-12-04 | Add Find (Ctrl+F), literal search, Next/Previous, Mark all and Match case in the displayed log. Rename Search / regex to Filter / regex. |
 | 0.1.27 | 2026-12-04 | Add fixed column headings above the main journal view, adapting to Boot time and User selection. |
@@ -134,3 +135,5 @@ The main log view has a fixed header above the scrolling text. It follows the di
 Use **Find** in the status bar or **Ctrl+F** to open a non-modal search window. Typing literal text jumps to the first match. Next/Previous wrap around the displayed log; Enter/Shift+Enter navigate, Mark all highlights matches, Match case is optional, and Escape closes the window and removes highlighting. Opening Find stops auto refresh. Find searches only the currently displayed text without changing journal filters or re-reading the journal. The upper Filter / regex field remains a journal/file filter.
 
 The installer registers System Loger in the desktop application menu (System category) and installs its own SVG icon in `/usr/local/share/icons/hicolor/scalable/apps/`. The desktop entry uses `Icon=system-loger`. No additional packages are required for installation.
+
+Status timelines show green Boot (approx.) markers for boot IDs present in the scanned records. Boot time is estimated from the earliest available monotonic timestamp for each boot and its corresponding wall-clock timestamp. Clock changes, suspend and missing early records can affect the estimate. Clicking an interval also lists the boot times within it. Boot markers do not contribute to warning/error totals. User Status can only detect boots represented in the selected user's accessible journal records.
