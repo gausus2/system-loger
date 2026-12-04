@@ -1305,7 +1305,12 @@ class App:
             self.user_map = {f"{name} ({uid})": uid for uid, name in users.items()}
             self.user_menu.configure(values=["All users"] + list(self.user_map))
             if old_uid is not None:
-                self.user_choice.set(next((label for label, uid in self.user_map.items() if uid == old_uid), "All users"))
+                label = next((label for label, uid in self.user_map.items() if uid == old_uid), None)
+                if label is None:
+                    label = f"UID ({old_uid})"
+                    self.user_map[label] = old_uid
+                    self.user_menu.configure(values=["All users"] + list(self.user_map))
+                self.user_choice.set(label)
         while True:
             try:
                 generation, connection, names, error = self.connection_results.get_nowait()
@@ -1458,9 +1463,8 @@ class App:
         if self.busy:
             return "The main journal is still loading. Try again when it is ready."
         context = getattr(self, "display_context", None)
-        source = "User" if user_mode else "System"
         target = (connection, namespace, stamp, level, sender, message, user_mode, user_uid)
-        if not context or context[:2] != (connection, namespace) or context[2] != source or (user_mode and self.display_uid != user_uid):
+        if not context or context[:2] != (connection, namespace) or context[2] == "File" or (user_mode and (context[2] != "User" or self.display_uid != user_uid)):
             return self.load_jump_interval(target) if reload else "The journal context changed before the message could be selected."
         prefix = datetime.datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M:%S")
         prefix += f"  {LEVELS[level]:6}  "
@@ -1469,7 +1473,12 @@ class App:
         while True:
             index = self.view.search(prefix, pos, stopindex="end", exact=True)
             if not index:
-                return self.load_jump_interval(target) if reload else "Message not found in the reloaded journal interval. It may no longer be accessible."
+                if reload:
+                    return self.load_jump_interval(target)
+                if not user_mode and context[2] == "System":
+                    # System Status scans all accessible records, including user journals.
+                    return self.load_jump_interval((connection, namespace, stamp, level, sender, message, True, None))
+                return "Message not found in the reloaded journal interval. It may no longer be accessible."
             pos = self.view.index(index + "+1c")
             if self.view.index(index + " linestart") != index:
                 continue
