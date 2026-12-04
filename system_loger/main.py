@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons
 
-VERSION = "0.1.21"
+VERSION = "0.1.22"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Discover User units directly from UID-filtered journal records."
+VERSION_NOTE = "Add User Status with UID-filtered statistics, timeline and AI Diagnostics."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -579,6 +579,7 @@ class App:
         footer.pack(fill="x")
         self.icon_button(footer, "Settings", "preferences-system", self.open_settings).pack(side="right")
         self.icon_button(footer, "System Status", "utilities-system-monitor", lambda: SystemStatus.StatusWindow(self)).pack(side="right", padx=4)
+        self.icon_button(footer, "User Status", "system-users", lambda: SystemStatus.StatusWindow(self, user_mode=True)).pack(side="right", padx=4)
         self.error_count = tk.StringVar(value="Errors: —")
         self.warning_count = tk.StringVar(value="Warnings: —")
         ttk.Label(footer, textvariable=self.warning_count, padding=4, style="Warning.TLabel").pack(side="right")
@@ -1274,6 +1275,7 @@ class App:
         show_user = source == "User" and self.selected_uid() is None
         user_names = {str(uid): label.rsplit(" (", 1)[0] for label, uid in self.user_map.items() if not label.startswith("UID (")}
         self.display_context = (connection, self.namespace.get(), source)
+        self.display_uid = self.selected_uid()
         self.busy = True
         self.status.set("Reading logs...")
         self.error_count.set("Errors: —")
