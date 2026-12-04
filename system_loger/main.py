@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.13"
+VERSION = "0.1.14"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Open log activates File mode; Source offers only System, Kernel and User."
+VERSION_NOTE = "Move Open log to the top toolbar and the active host to the bottom status bar."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 NAV_HINT = "e / E: Error    w / W: Warning    i / I: Notice    (Next / Previous)"
 
@@ -458,8 +458,7 @@ class App:
         self.status = tk.StringVar(value="Ready")
         hostbar = ttk.Frame(root, padding=(8, 5, 8, 0))
         hostbar.pack(fill="x")
-        ttk.Label(hostbar, text="Host:").pack(side="left")
-        ttk.Label(hostbar, textvariable=self.connection_label).pack(side="left", padx=6)
+        ttk.Button(hostbar, text="Open log", command=self.open_file).pack(side="left")
         self.ssh_menu = tk.Menu(hostbar, tearoff=False)
         ssh_button = ttk.Menubutton(hostbar, text="SSH...", menu=self.ssh_menu)
         ssh_button.pack(side="right")
@@ -511,7 +510,7 @@ class App:
         entry = ttk.Entry(bar, textvariable=self.search)
         entry.pack(side="left", fill="x", expand=True, padx=5)
         entry.bind("<Return>", lambda e: self.refresh())
-        for label, fn in (("Refresh", self.refresh), ("Open log", self.open_file),
+        for label, fn in (("Refresh", self.refresh),
                           ("Copy all", self.copy_all), ("Export", self.export),
                           ):
             ttk.Button(bar, text=label, command=fn).pack(side="left", padx=2)
@@ -551,6 +550,9 @@ class App:
         self.warning_count = tk.StringVar(value="Warnings: —")
         ttk.Label(footer, textvariable=self.warning_count, padding=4, style="Warning.TLabel").pack(side="right")
         ttk.Label(footer, textvariable=self.error_count, padding=4, style="Error.TLabel").pack(side="right")
+        ttk.Label(footer, text="Host:", padding=(4, 4, 0, 4)).pack(side="left")
+        ttk.Label(footer, textvariable=self.connection_label, padding=(4, 4, 8, 4)).pack(side="left")
+        ttk.Separator(footer, orient="vertical").pack(side="left", fill="y", pady=4)
         ttk.Label(footer, textvariable=self.status, padding=4).pack(side="left", fill="x", expand=True)
         ttk.Label(root, text=NAV_HINT, padding=(8, 2, 8, 4)).pack(fill="x")
         self.gui_theme.apply(self.gui_mode.get(), self.system_dark)
