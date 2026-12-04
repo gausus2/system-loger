@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.05** (2026-12-04).
+Current version: **0.1.06** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.06 | 2026-12-04 | Add i/I navigation for journal NOTICE priority and persistent shortcut hints in log footers. |
 | 0.1.05 | 2026-12-04 | Add lnav-style keyboard navigation between displayed errors and warnings. |
 | 0.1.04 | 2026-12-04 | Share mouse/keyboard zoom and main log syntax highlighting in unit status and journal windows; display journal priorities. |
 | 0.1.03 | 2026-12-04 | Fix context menu lifetime; remember successful SSH connections and allow reconnecting or removing them from the SSH menu. |
@@ -83,4 +84,4 @@ Unit detail windows support Ctrl+mouse wheel, Ctrl+plus/minus and Ctrl+0, sharin
 
 ### Severity navigation
 
-With focus in the log text, press `e` for the next error, `E` (Shift+e) for the previous error, `w` for the next warning or `W` (Shift+w) for the previous warning. Navigation uses displayed severity tags, including adjacent lines, and does not wrap or change filters. Journal views use effective journal priorities; plain text and systemctl status use heuristic severity. Main log auto refresh pauses when navigating. Shortcuts do not apply to input fields.
+With focus in the log text, press `e` for the next error, `E` (Shift+e) for the previous error, `w` for the next warning or `W` (Shift+w) for the previous warning. Press `i` / `I` (Shift+i) for the next / previous NOTICE entry (journal priority 5). The shortcuts are shown in the footer. NOTICE navigation requires journal priority metadata, not plain text or systemctl status output. Navigation uses displayed severity tags, including adjacent lines, and does not wrap or change filters. Journal views use effective journal priorities; plain text and systemctl status use heuristic severity. Main log auto refresh pauses when navigating. Shortcuts do not apply to input fields.
