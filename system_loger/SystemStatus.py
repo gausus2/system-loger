@@ -22,7 +22,7 @@ def format_occurrence(bounds):
     return first if first == last else f"First: {first} | Last: {last}"
 
 
-def scan(connection, period, namespace, custom_since=None):
+def scan(connection, period, namespace, custom_since=None, user_mode=False, user_uid=None):
     cmd = ["journalctl", "--no-pager", "--all", "--output=json",
            "--output-fields=PRIORITY,MESSAGE,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT,_SYSTEMD_USER_UNIT,_COMM"]
     since = custom_since if custom_since is not None else PERIODS[period]
@@ -32,6 +32,8 @@ def scan(connection, period, namespace, custom_since=None):
         cmd.append("--boot=0")
     if namespace != "Default":
         cmd.append("--namespace=" + namespace)
+    if user_mode and user_uid is not None:
+        cmd.append("_UID=" + str(user_uid))
     counts = Counter()
     repeated = Counter()
     senders = Counter()
@@ -68,17 +70,34 @@ def scan(connection, period, namespace, custom_since=None):
                     occurrences[key] = (min(first, stamp), max(last, stamp))
             except (ValueError, TypeError, KeyError):
                 skipped += 1
-    failed = Remote.run(connection, ["systemctl", "--failed", "--no-pager", "--plain", "--no-legend"], timeout=15)
+    if user_mode:
+        failed_text = "Not checked: select the account running System Loger or the SSH login account."
+        if user_uid is not None:
+            try:
+                identity = Remote.run(connection, ["id", "-u"], timeout=10)
+                if identity.returncode == 0 and identity.stdout.strip() == str(user_uid):
+                    failed = Remote.run(connection, ["systemctl", "--user", "--failed", "--no-pager", "--plain", "--no-legend"], timeout=15)
+                    failed_text = failed.stdout.strip() if failed.returncode == 0 else (failed.stderr.strip() or "User manager unavailable")
+            except (OSError, RuntimeError, TimeoutError) as exc:
+                failed_text = "User manager unavailable: " + str(exc)
+            except Exception as exc:
+                failed_text = "User manager check unavailable: " + str(exc)
+    else:
+        failed = Remote.run(connection, ["systemctl", "--failed", "--no-pager", "--plain", "--no-legend"], timeout=15)
+        failed_text = failed.stdout.strip() if failed.returncode == 0 else (failed.stderr.strip() or "Failed-unit check unavailable")
     timeline = JournalTimeline.build(((stamp, *key, count) for (stamp, key), count in events.items()), first_stamp, last_stamp, since)
-    return counts, repeated, senders, occurrences, timeline, skipped, state["stderr"], failed.stdout.strip() if failed.returncode == 0 else (failed.stderr.strip() or "Failed-unit check unavailable")
+    return counts, repeated, senders, occurrences, timeline, skipped, state["stderr"], failed_text
 
 class StatusWindow(tk.Toplevel):
-    def __init__(self, app):
+    def __init__(self, app, user_mode=False):
         super().__init__(app.root)
         self.app = app
         self.connection = app.connection
         self.namespace = app.namespace.get()
-        self.title("System Status - " + app.connection_label.get())
+        self.user_mode = user_mode
+        self.scanned_uid = None
+        self.scanned_user = "All users"
+        self.title(("User Status" if user_mode else "System Status") + " - " + app.connection_label.get())
         self.geometry("1000x650")
         self.minsize(600, 400)
         self.results = queue.Queue()
@@ -96,6 +115,24 @@ class StatusWindow(tk.Toplevel):
         self.period_menu = ttk.Combobox(bar, textvariable=self.period, values=list(PERIODS) + ["Custom..."], state="readonly", width=24)
         self.period_menu.pack(side="right", padx=6)
         self.period_menu.bind("<<ComboboxSelected>>", self.select_period)
+        if user_mode:
+            user_bar = ttk.Frame(self, padding=(8, 0, 8, 0))
+            user_bar.pack(fill="x")
+            ttk.Label(user_bar, text="User").pack(side="left")
+            self.user_map = dict(app.user_map)
+            self.user_choice = tk.StringVar(value=app.user_choice.get() if app.selected_uid() is not None else "All users")
+            self.user_menu = ttk.Combobox(user_bar, textvariable=self.user_choice, values=["All users"] + list(self.user_map), state="readonly", width=32)
+            self.user_menu.pack(side="left", padx=6)
+            self.user_menu.bind("<<ComboboxSelected>>", lambda event: self.start())
+            self.user_results = queue.Queue()
+            def load_users():
+                from .main import discover_users
+                try:
+                    self.user_results.put(discover_users(self.connection, self.namespace))
+                except Exception:
+                    self.user_results.put(None)
+            threading.Thread(target=load_users, daemon=True).start()
+            self.after(100, self.poll_users)
         summary_bar = ttk.Frame(self, padding=8)
         summary_bar.pack(fill="x")
         ttk.Label(summary_bar, textvariable=self.summary).pack(side="left")
@@ -135,8 +172,21 @@ class StatusWindow(tk.Toplevel):
         self.ai_button.pack(side="right", padx=6)
         self.start()
 
+    def poll_users(self):
+        try:
+            users = self.user_results.get_nowait()
+        except queue.Empty:
+            self.after(100, self.poll_users)
+            return
+        if users is not None:
+            current = self.user_choice.get()
+            self.user_map = {f"{name} ({uid})": uid for uid, name in users.items()}
+            self.user_menu.configure(values=["All users"] + list(self.user_map))
+            if current not in self.user_map and current != "All users":
+                self.user_choice.set("All users")
+
     def open_ai(self):
-        report = f"Namespace: {self.namespace}\n{self.summary.get()} | {self.error_summary.get()} | {self.warning_summary.get()}\n\n"
+        report = (f"User scope: {self.scanned_user} (journal UID filter)\n" if self.user_mode else "") + f"Namespace: {self.namespace}\n{self.summary.get()} | {self.error_summary.get()} | {self.warning_summary.get()}\n\n"
         report += self.view.get("1.0", "end-1c")
         AIDiagnostics.AIWindow(self, self.app, report)
 
@@ -181,6 +231,10 @@ class StatusWindow(tk.Toplevel):
         self.ai_button.configure(state="disabled")
         self.run_button.configure(state="disabled")
         self.period_menu.configure(state="disabled")
+        if self.user_mode:
+            self.user_menu.configure(state="disabled")
+            self.scanned_user = self.user_choice.get()
+            self.scanned_uid = self.user_map.get(self.scanned_user)
         period = self.period.get()
         custom_since = self.custom_since if period not in PERIODS else None
         self.timeline.set_data(None)
@@ -189,7 +243,7 @@ class StatusWindow(tk.Toplevel):
         self.warning_summary.set("")
         def worker():
             try:
-                self.results.put((period, scan(self.connection, period, self.namespace, custom_since), None))
+                self.results.put((period, scan(self.connection, period, self.namespace, custom_since, self.user_mode, self.scanned_uid), None))
             except Exception as exc:
                 self.results.put((period, None, str(exc)))
         threading.Thread(target=worker, daemon=True).start()
@@ -203,6 +257,8 @@ class StatusWindow(tk.Toplevel):
             return
         self.run_button.configure(state="normal")
         self.period_menu.configure(state="readonly")
+        if self.user_mode:
+            self.user_menu.configure(state="readonly")
         self.view.configure(state="normal")
         self.view.delete("1.0", "end")
         def line(value="", tag=""):
@@ -223,7 +279,10 @@ class StatusWindow(tk.Toplevel):
             for i, name in enumerate(LEVELS):
                 line(f"{name:8} {counts[i]:>10,}", "error" if i <= 3 else "warning" if i == 4 else "")
             line()
-            line("CURRENT FAILED SYSTEM UNITS")
+            if self.user_mode:
+                line("USER: " + self.scanned_user + " (journal UID filter)")
+                line()
+            line("CURRENT FAILED USER UNITS" if self.user_mode else "CURRENT FAILED SYSTEM UNITS")
             line(failed or "No failed units reported.")
             line()
             line("TOP 20 SOURCES BY SEVERITY AND COUNT")
