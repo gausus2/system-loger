@@ -11,6 +11,17 @@ MODES = ("System", "Light", "Dark")
 SCALES = ("Auto", "80%", "90%", "100%", "125%", "150%", "175%", "200%")
 SIZES = ("System",) + tuple(str(n) for n in range(8, 25))
 
+def normalize_scale(value):
+    if value == "Auto":
+        return value
+    if not isinstance(value, str):
+        return None
+    number = value.strip().removesuffix("%").strip()
+    if number.isascii() and number.isdecimal() and len(number) <= 3 and 75 <= int(number) <= 200:
+        return f"{int(number)}%"
+    return None
+
+
 def load():
     try:
         data = json.loads(CONFIG.read_text(encoding="utf-8"))
@@ -21,6 +32,7 @@ def load():
     result = {key: data.get(key) if data.get(key) in MODES else "System" for key in ("gui", "log")}
     for key, choices in (("scale", SCALES), ("gui_size", SIZES), ("log_size", SIZES), ("icons", ("System", "None"))):
         result[key] = data.get(key) if data.get(key) in choices else choices[0]
+    result["scale"] = normalize_scale(data.get("scale")) or "Auto"
     return result
 
 def save(gui, log, **options):
