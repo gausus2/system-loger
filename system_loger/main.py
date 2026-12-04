@@ -19,11 +19,11 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.14"
+VERSION = "0.1.15"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Move Open log to the top toolbar and the active host to the bottom status bar."
+VERSION_NOTE = "Color severity shortcut hints and emphasize the entry count in the status bar."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
-NAV_HINT = "e / E: Error    w / W: Warning    i / I: Notice    (Next / Previous)"
+
 
 
 def build_info():
@@ -553,8 +553,10 @@ class App:
         ttk.Label(footer, text="Host:", padding=(4, 4, 0, 4)).pack(side="left")
         ttk.Label(footer, textvariable=self.connection_label, padding=(4, 4, 8, 4)).pack(side="left")
         ttk.Separator(footer, orient="vertical").pack(side="left", fill="y", pady=4)
-        ttk.Label(footer, textvariable=self.status, padding=4).pack(side="left", fill="x", expand=True)
-        ttk.Label(root, text=NAV_HINT, padding=(8, 2, 8, 4)).pack(fill="x")
+        self.status_font = tkfont.nametofont("TkDefaultFont").copy()
+        self.status_font.configure(weight="bold")
+        ttk.Label(footer, textvariable=self.status, padding=4, font=self.status_font).pack(side="left", fill="x", expand=True)
+        self.make_nav_hint(root).pack(fill="x")
         self.gui_theme.apply(self.gui_mode.get(), self.system_dark)
         self.apply_theme()
         root.after(100, self.poll)
@@ -684,7 +686,7 @@ class App:
         footer = ttk.Frame(win, padding=6)
         footer.pack(fill="x")
         ttk.Button(footer, text="Copy all", command=lambda: self.clipboard(view.get("1.0", "end-1c"))).pack(side="right")
-        ttk.Label(footer, text=NAV_HINT).pack(side="left")
+        self.make_nav_hint(footer).pack(side="left")
         def select_all(event):
             view.tag_add("sel", "1.0", "end-1c")
             return "break"
@@ -999,6 +1001,15 @@ class App:
     def refresh_namespaces(self):
         names = self.remote_namespaces if self.connection else discover_namespaces()
         self.namespace_menu.configure(values=["Default", "*"] + names)
+
+    def make_nav_hint(self, parent):
+        frame = ttk.Frame(parent, padding=(8, 2, 8, 4))
+        for label, style in (("e / E: Error", "Error.TLabel"),
+                             ("w / W: Warning", "Warning.TLabel"),
+                             ("i / I: Notice", "Notice.TLabel"),
+                             ("(Next / Previous)", "TLabel")):
+            ttk.Label(frame, text=label, style=style).pack(side="left", padx=(0, 12))
+        return frame
 
     def bind_severity_navigation(self, view, status, main=False):
         # Bind only to the log text, never to search or settings entries.
