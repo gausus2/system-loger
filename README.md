@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.10** (2026-12-04).
+Current version: **0.1.11** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.11 | 2026-12-04 | Pass service edit commands directly to the default terminal launcher and suppress Python SyntaxWarning in its child environment. |
 | 0.1.10 | 2026-12-04 | Use the preferred desktop/system terminal launcher rather than selecting a terminal emulator by name. |
 | 0.1.09 | 2026-12-04 | Prefer direct XFCE terminal launch and display terminal startup diagnostics. |
 | 0.1.08 | 2026-12-04 | Add confirmed interactive service editing with systemctl edit and edit --force on local and SSH hosts. |
