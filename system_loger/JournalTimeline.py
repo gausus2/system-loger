@@ -133,9 +133,15 @@ class Timeline(ttk.Frame):
             targets[tag] = (firsts[i][key], level, sender, msg)
             display_msg = msg.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\r")
             view.insert("end",f"{count:>6}  {'ERROR' if level<=3 else 'WARN'}  {sender}: {display_msg}\n", ("error" if level<=3 else "warning", tag))
+        user_mode = self.master.user_mode
+        scanned_uid = self.master.scanned_uid
         def jump(event):
             for tag in view.tag_names(view.index(f"@{event.x},{event.y}")):
                 if tag in targets:
+                    context = getattr(self.app, "display_context", None)
+                    if user_mode and (not context or context[2] != "User" or getattr(self.app, "display_uid", None) != scanned_uid):
+                        messagebox.showinfo("Jump to journal", "Select Source: User and the same user in the main window first.", parent=win)
+                        return "break"
                     error = self.app.jump_to_message(self.connection, self.namespace, *targets[tag])
                     if error:
                         messagebox.showinfo("Jump to journal", error, parent=win)
