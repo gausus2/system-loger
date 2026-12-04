@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons
 
-VERSION = "0.1.17"
+VERSION = "0.1.18"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Add 80% and 90% GUI scaling options."
+VERSION_NOTE = "Add custom GUI scaling from 75% to 200%."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -1172,19 +1172,24 @@ class App:
         fields = (("GUI theme", gui, Appearance.MODES),
                   ("Icon theme", icons, ("System", "None")),
                   ("GUI font size (pt)", gui_size, Appearance.SIZES),
-                  ("GUI scaling", scale, Appearance.SCALES),
+                  ("GUI scaling (%)", scale, Appearance.SCALES),
                   ("Log theme", log, Appearance.MODES),
                   ("Log font size (pt)", log_size, Appearance.SIZES))
         for row, (label, value, choices) in enumerate(fields, start=6):
             ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=5, pady=3)
-            ttk.Combobox(frame, textvariable=value, values=choices, state="readonly", width=14).grid(row=row, column=1, padx=5)
+            widget = ttk.Combobox(frame, textvariable=value, values=choices, state="normal" if value is scale else "readonly", width=14)
+            widget.grid(row=row, column=1, padx=5)
         dpi = self.root.winfo_fpixels("1i")
         ttk.Label(frame, text=f"Display: {self.root.winfo_screenwidth()} × {self.root.winfo_screenheight()} | Tk DPI: {dpi:.0f} | Tk scaling: {dpi/72:.2f}").grid(row=12, column=0, columnspan=2, sticky="w", pady=6)
         if self.icons:
             ttk.Label(frame, text="System icon theme: " + self.icons.theme).grid(row=13, column=0, columnspan=2, sticky="w")
-        ttk.Label(frame, text="Scaling uses Tk DPI and font settings; some fixed pixel spacing may not scale.", wraplength=440).grid(row=14, column=0, columnspan=2, sticky="w", pady=4)
+        ttk.Label(frame, text="GUI scaling: select a preset or type any whole percentage from 75 to 200. Some fixed pixel spacing may not scale.", wraplength=440).grid(row=14, column=0, columnspan=2, sticky="w", pady=4)
         def apply():
-            options = dict(icons=icons.get(), gui_size=gui_size.get(), scale=scale.get(), log_size=log_size.get())
+            scaling = Appearance.normalize_scale(scale.get())
+            if scaling is None:
+                messagebox.showerror("GUI scaling", "Enter Auto or a whole percentage between 75 and 200.", parent=dialog)
+                return
+            options = dict(icons=icons.get(), gui_size=gui_size.get(), scale=scaling, log_size=log_size.get())
             try:
                 Appearance.save(gui.get(), log.get(), **options)
             except OSError as exc:
