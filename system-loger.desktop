@@ -2,7 +2,7 @@
 Name=System Loger
 Comment=Linux journal and log viewer
 Exec=system-loger
-Icon=utilities-log-viewer
+Icon=system-loger
 Terminal=false
 Type=Application
 Categories=System;Monitor;
