@@ -16,10 +16,11 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.05"
+VERSION = "0.1.06"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Add lnav-style e/E and w/W navigation between errors and warnings."
+VERSION_NOTE = "Add NOTICE navigation with i/I and persistent keyboard shortcut hints in log footers."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
+NAV_HINT = "e / E: Error    w / W: Warning    i / I: Notice    (Next / Previous)"
 
 
 def build_info():
@@ -189,7 +190,7 @@ def read_journal(cmd, connection=None, show_user=False, user_names=None, include
                     uid = str(item.get("_UID", "?"))
                     name = user_names.get(uid)
                     user_prefix = f"[{name or ('UID ' + uid)}]  "
-                row = (f"{stamp}  {LEVELS[level]:6}  {user_prefix}{display_sender(item)}: {msg}", "error" if level <= 3 else "warning" if level == 4 else "normal")
+                row = (f"{stamp}  {LEVELS[level]:6}  {user_prefix}{display_sender(item)}: {msg}", "error" if level <= 3 else "warning" if level == 4 else "notice" if level == 5 else "normal")
                 if include_unit:
                     unit = manager_unit_label(item) or item.get("_SYSTEMD_UNIT")
                     if unit_type(unit) not in ("service", "mount", "socket", "timer", "target", "device", "swap", "path", "automount", "slice", "scope") or not re.fullmatch(r"[A-Za-z0-9_:@.\\-]+", unit or "") or unit.startswith("-"):
@@ -548,6 +549,7 @@ class App:
         ttk.Label(footer, textvariable=self.warning_count, padding=4, style="Warning.TLabel").pack(side="right")
         ttk.Label(footer, textvariable=self.error_count, padding=4, style="Error.TLabel").pack(side="right")
         ttk.Label(footer, textvariable=self.status, padding=4).pack(side="left", fill="x", expand=True)
+        ttk.Label(root, text=NAV_HINT, padding=(8, 2, 8, 4)).pack(fill="x")
         self.gui_theme.apply(self.gui_mode.get(), self.system_dark)
         self.apply_theme()
         root.after(100, self.poll)
@@ -603,7 +605,10 @@ class App:
         sx.grid(row=1, column=0, sticky="ew")
         frame.rowconfigure(0, weight=1)
         frame.columnconfigure(0, weight=1)
-        ttk.Button(win, text="Copy all", command=lambda: self.clipboard(view.get("1.0", "end-1c"))).pack(anchor="e", padx=6, pady=6)
+        footer = ttk.Frame(win, padding=6)
+        footer.pack(fill="x")
+        ttk.Button(footer, text="Copy all", command=lambda: self.clipboard(view.get("1.0", "end-1c"))).pack(side="right")
+        ttk.Label(footer, text=NAV_HINT).pack(side="left")
         def select_all(event):
             view.tag_add("sel", "1.0", "end-1c")
             return "break"
@@ -922,7 +927,8 @@ class App:
     def bind_severity_navigation(self, view, status, main=False):
         # Bind only to the log text, never to search or settings entries.
         for key, tag, backwards in (("e", "error", False), ("E", "error", True),
-                                    ("w", "warning", False), ("W", "warning", True)):
+                                    ("w", "warning", False), ("W", "warning", True),
+                                    ("i", "notice", False), ("I", "notice", True)):
             view.bind("<KeyPress-" + key + ">",
                       lambda event, t=tag, b=backwards: self.jump_severity(view, status, t, b, main))
 
@@ -1003,6 +1009,7 @@ class App:
         view.tag_configure("error", foreground="#ff8585" if self.dark else "#a00000")
         view.tag_configure("warning", foreground="#e8c46d" if self.dark else "#805200")
         view.tag_configure("success", foreground="#85dba7" if self.dark else "#006b2a")
+        view.tag_configure("notice", foreground=fg)
         enabled = self.syntax_colors.get()
         for name, colors in LnavColors.PALETTE.items():
             view.tag_configure("syntax_" + name, foreground=colors[0 if self.dark else 1] if enabled else fg)
