@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons
 
-VERSION = "0.1.22"
+VERSION = "0.1.23"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Add User Status with UID-filtered statistics, timeline and AI Diagnostics."
+VERSION_NOTE = "Automatically load a short journal interval when a timeline message is not displayed."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -434,6 +434,7 @@ class App:
         self.results = queue.Queue()
         self.busy = False
         self.pending_refresh = False
+        self.pending_jump = None
         self.line_units = {}
         self.path = None
         self.connection = None
@@ -860,7 +861,8 @@ class App:
         ttk.Button(frame, text="Cancel", command=dialog.destroy).grid(row=3, column=0)
         dialog.grab_set()
 
-    def set_connection(self, connection):
+    def set_connection(self, connection, refresh=True):
+        self.pending_jump = None
         self.connection_generation += 1
         if self.live:
             self.toggle_live()
@@ -889,7 +891,8 @@ class App:
                     names = []
                 self.connection_results.put((generation, connection, names, "namespaces"))
             threading.Thread(target=worker, daemon=True).start()
-        self.request_refresh()
+        if refresh:
+            self.request_refresh()
 
     def selected_uid(self):
         return self.user_map.get(self.user_choice.get()) if self.source.get() == "User" else None
@@ -1343,6 +1346,7 @@ class App:
             self.line_units.clear()
             if error:
                 self.display_context = None
+                self.pending_jump = None
                 self.busy = False
                 self.view.configure(state="normal")
                 self.view.delete("1.0", "end")
@@ -1397,17 +1401,67 @@ class App:
         self.error_count.set(f"Errors: {errors}")
         self.warning_count.set(f"Warnings: {warnings}")
         self.busy = False
+        if self.pending_jump is not None:
+            target = self.pending_jump
+            self.pending_jump = None
+            error = self.jump_to_message(*target, reload=False)
+            if error:
+                messagebox.showinfo("Jump to journal", error, parent=self.root)
         if self.pending_refresh:
             self.pending_refresh = False
             self.refresh()
 
-    def jump_to_message(self, connection, namespace, stamp, level, sender, message):
-        """Find the first matching displayed journal entry without another read."""
+    def load_jump_interval(self, target):
+        connection, namespace, stamp, level, sender, message, user_mode, user_uid = target
+        if self.connection_pending:
+            return "An SSH connection is still pending. Try again when it is ready."
+        if self.live:
+            self.toggle_live()
+        if connection != self.connection:
+            self.set_connection(connection, refresh=False)
+        self.namespace.set(namespace)
+        self.source.set("User" if user_mode else "System")
+        if user_mode:
+            self.user_row.grid(row=4, column=0, columnspan=6, sticky="ew", pady=(4, 0))
+            label = next((name for name, uid in self.user_map.items() if uid == user_uid), None) if user_uid is not None else "All users"
+            if label is None:
+                label = f"UID ({user_uid})"
+                self.user_map[label] = user_uid
+                self.user_menu.configure(values=["All users"] + list(self.user_map))
+            self.user_choice.set(label)
+            self.load_users()
+        else:
+            self.user_row.grid_remove()
+        self.boot.set("All")
+        self.priority.set("All")
+        self.active_units = []
+        self.unit.set("All units")
+        self.search.set("")
+        self.count.set("All")
+        self.previous_count = "All"
+        start = datetime.datetime.fromtimestamp(stamp - 60).strftime("%Y-%m-%d %H:%M:%S")
+        end = datetime.datetime.fromtimestamp(stamp + 61).strftime("%Y-%m-%d %H:%M:%S")
+        self.since_value = "@" + str(int(stamp) - 60)
+        self.until_value = "@" + str(int(stamp) + 61)
+        self.previous_since = start + " — " + end
+        self.since_menu.configure(values=self.time_choices + [self.previous_since])
+        self.since.set(self.previous_since)
+        self.pending_refresh = False
+        self.pending_jump = target
+        self.root.deiconify()
+        self.root.lift()
+        self.refresh()
+        return None
+
+    def jump_to_message(self, connection, namespace, stamp, level, sender, message, user_mode=False, user_uid=None, reload=True):
+        """Find the displayed entry, or load a short interval around it."""
         if self.busy:
             return "The main journal is still loading. Try again when it is ready."
         context = getattr(self, "display_context", None)
-        if not context or context[:2] != (connection, namespace) or context[2] == "File":
-            return "Open the same host and namespace in the main journal first."
+        source = "User" if user_mode else "System"
+        target = (connection, namespace, stamp, level, sender, message, user_mode, user_uid)
+        if not context or context[:2] != (connection, namespace) or context[2] != source or (user_mode and self.display_uid != user_uid):
+            return self.load_jump_interval(target) if reload else "The journal context changed before the message could be selected."
         prefix = datetime.datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M:%S")
         prefix += f"  {LEVELS[level]:6}  "
         expected = sender + ": " + message + "\n"
@@ -1415,7 +1469,7 @@ class App:
         while True:
             index = self.view.search(prefix, pos, stopindex="end", exact=True)
             if not index:
-                return "Message not in the displayed journal. Check Boot, Since, Lines and filters."
+                return self.load_jump_interval(target) if reload else "Message not found in the reloaded journal interval. It may no longer be accessible."
             pos = self.view.index(index + "+1c")
             if self.view.index(index + " linestart") != index:
                 continue
