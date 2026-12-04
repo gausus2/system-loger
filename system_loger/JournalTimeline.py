@@ -138,11 +138,7 @@ class Timeline(ttk.Frame):
         def jump(event):
             for tag in view.tag_names(view.index(f"@{event.x},{event.y}")):
                 if tag in targets:
-                    context = getattr(self.app, "display_context", None)
-                    if user_mode and (not context or context[2] != "User" or getattr(self.app, "display_uid", None) != scanned_uid):
-                        messagebox.showinfo("Jump to journal", "Select Source: User and the same user in the main window first.", parent=win)
-                        return "break"
-                    error = self.app.jump_to_message(self.connection, self.namespace, *targets[tag])
+                    error = self.app.jump_to_message(self.connection, self.namespace, *targets[tag], user_mode=user_mode, user_uid=scanned_uid)
                     if error:
                         messagebox.showinfo("Jump to journal", error, parent=win)
                     return "break"
