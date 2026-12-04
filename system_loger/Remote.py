@@ -1,5 +1,8 @@
 """Read-only SSH transport using the user's existing OpenSSH configuration."""
 import re
+import json
+import os
+from pathlib import Path
 import shlex
 import subprocess
 import tempfile
@@ -83,3 +86,37 @@ def namespaces(connection):
                 if match:
                     found.add(match.group(1))
     return sorted(found, key=str.casefold)
+
+# Remember only validated host/user and port; never store SSH credentials.
+CONNECTIONS = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "system-loger" / "ssh-connections.json"
+
+def load_connections():
+    try:
+        data = json.loads(CONNECTIONS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    connections = []
+    for entry in data:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            connection = target(entry.get("host", ""), entry.get("port") or "")
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if connection not in connections:
+            connections.append(connection)
+    return connections
+
+def save_connections(connections):
+    CONNECTIONS.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=CONNECTIONS.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump([{"host": host, "port": port} for host, port in connections], stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            temporary.replace(CONNECTIONS)
+        finally:
+            temporary.unlink(missing_ok=True)
