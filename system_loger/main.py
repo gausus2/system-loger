@@ -17,11 +17,11 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 from .JournalUnitTypes import display_sender, manager_unit_label, unit_type
 from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
-from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons
+from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons, FindLog
 
-VERSION = "0.1.27"
+VERSION = "0.1.28"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Add a fixed column header above the main journal view."
+VERSION_NOTE = "Add Ctrl+F literal search in the displayed log with Next, Previous and Mark all."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -450,6 +450,7 @@ class App:
         self.busy = False
         self.pending_refresh = False
         self.pending_jump = None
+        self.find_window = None
         self.line_units = {}
         self.path = None
         self.connection = None
@@ -555,7 +556,7 @@ class App:
         toolbar.columnconfigure(2, weight=1)
         bar = ttk.Frame(root, padding=(8, 0, 8, 8))
         bar.pack(fill="x")
-        ttk.Label(bar, text="Search / regex").pack(side="left")
+        ttk.Label(bar, text="Filter / regex").pack(side="left")
         entry = ttk.Entry(bar, textvariable=self.search)
         entry.pack(side="left", fill="x", expand=True, padx=5)
         entry.bind("<Return>", lambda e: self.refresh())
@@ -591,6 +592,7 @@ class App:
         self.view.bind("<Button-3>", self.log_context_menu)
         self.view.bind("<Control-a>", self.select_all)
         self.view.bind("<Control-c>", self.copy_selected)
+        root.bind("<Control-f>", self.open_find)
         for key in ("plus", "equal", "KP_Add"):
             root.bind("<Control-" + key + ">", lambda e: self.zoom(1))
         for key in ("minus", "KP_Subtract"):
@@ -605,6 +607,7 @@ class App:
         self.icon_button(footer, "Settings", "preferences-system", self.open_settings).pack(side="right")
         self.icon_button(footer, "System Status", "utilities-system-monitor", lambda: SystemStatus.StatusWindow(self)).pack(side="right", padx=4)
         self.icon_button(footer, "User Status", "system-users", lambda: SystemStatus.StatusWindow(self, user_mode=True)).pack(side="right", padx=4)
+        self.icon_button(footer, "Find", "edit-find", self.open_find).pack(side="right", padx=4)
         self.error_count = tk.StringVar(value="Errors: —")
         self.warning_count = tk.StringVar(value="Warnings: —")
         ttk.Label(footer, textvariable=self.warning_count, padding=4, style="Warning.TLabel").pack(side="right")
@@ -1126,6 +1129,15 @@ class App:
             self.zoom(1 if event.delta > 0 else -1)
         return "break"
 
+    def open_find(self, event=None):
+        if self.live:
+            self.toggle_live()
+        if self.find_window is None:
+            self.find_window = FindLog.FindWindow(self)
+        else:
+            self.find_window.focus_search()
+        return "break"
+
     def select_all(self, event=None):
         self.view.tag_add("sel", "1.0", "end-1c")
         return "break"
@@ -1195,6 +1207,9 @@ class App:
             if not enabled:
                 view.tag_configure(name, foreground=fg)
         view.tag_raise("sel")
+        if view is self.view and self.find_window is not None:
+            view.tag_raise("find_all")
+            view.tag_raise("find_current")
 
     def apply_display_settings(self):
         cfg = self.appearance
@@ -1334,6 +1349,9 @@ class App:
         self.display_context = (connection, self.namespace.get(), source)
         self.display_uid = self.selected_uid()
         self.busy = True
+        if self.find_window is not None:
+            self.find_window.clear()
+            self.find_window.summary.set("Log is loading...")
         self.status.set("Reading logs...")
         self.error_count.set("Errors: —")
         self.warning_count.set("Warnings: —")
@@ -1414,6 +1432,8 @@ class App:
                 self.view.insert("end", error, "error")
                 self.view.configure(state="disabled")
                 self.status.set(error)
+                if self.find_window is not None:
+                    self.find_window.summary.set("Log read failed")
             else:
                 self.set_log_header(*header)
                 self.view.configure(state="normal")
@@ -1463,6 +1483,8 @@ class App:
         self.error_count.set(f"Errors: {errors}")
         self.warning_count.set(f"Warnings: {warnings}")
         self.busy = False
+        if self.find_window is not None:
+            self.find_window.changed()
         if self.pending_jump is not None:
             target = self.pending_jump
             self.pending_jump = None
