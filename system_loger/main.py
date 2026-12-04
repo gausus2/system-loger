@@ -1,5 +1,7 @@
 """System Loger: independent read-only Linux log viewer."""
 import datetime
+import webbrowser
+from pathlib import Path
 import glob
 import re
 import json
@@ -13,6 +15,27 @@ from .JournalUnitTypes import display_sender
 from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
+
+VERSION = "0.1.01"
+VERSION_DATE = "2026-12-04"
+VERSION_NOTE = "Stable milestone: local and SSH journals, System Status, timeline and AI diagnostics."
+README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
+
+
+def build_info():
+    """Read the revision captured by install.sh; support running from Git too."""
+    folder = Path(__file__).resolve().parent
+    try:
+        commit, date = (folder / "build-info.txt").read_text(encoding="utf-8").splitlines()[:2]
+        return commit, date
+    except (OSError, ValueError):
+        try:
+            result = subprocess.run(["git", "-C", str(folder), "show", "-s", "--format=%H%n%cs", "HEAD"], capture_output=True, text=True, timeout=2, check=True)
+            commit, date = result.stdout.splitlines()[:2]
+            return commit, date
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return "unknown", "unknown"
+
 
 LEVELS = ("EMERG", "ALERT", "CRIT", "ERROR", "WARN", "NOTICE", "INFO", "DEBUG")
 
@@ -370,7 +393,7 @@ def system_dark_theme(root):
 class App:
     def __init__(self, root):
         self.root = root
-        root.title("System Loger 0.1.0")
+        root.title("System Loger " + VERSION)
         root.geometry("1150x720")
         root.minsize(650, 400)
         self.results = queue.Queue()
@@ -796,9 +819,17 @@ class App:
         dialog.resizable(False, False)
         frame = ttk.Frame(dialog, padding=14)
         frame.pack(fill="both", expand=True)
+        commit, commit_date = build_info()
+        ttk.Label(frame, text="System Loger " + VERSION, font=("TkDefaultFont", 13, "bold")).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 5))
+        ttk.Label(frame, text="Version date: " + VERSION_DATE).grid(row=1, column=0, columnspan=2, sticky="w")
+        ttk.Label(frame, text="Last commit: " + commit[:12] + " (" + commit_date + ")").grid(row=2, column=0, columnspan=2, sticky="w")
+        ttk.Label(frame, text=VERSION_NOTE, wraplength=440, justify="left").grid(row=3, column=0, columnspan=2, sticky="w", pady=6)
+        link = "https://github.com/gausus2/system-loger/blob/" + commit + "/README.md" if re.fullmatch(r"[0-9a-f]{40}", commit) else README_URL
+        ttk.Button(frame, text="GitHub README", command=lambda: webbrowser.open(link)).grid(row=4, column=0, columnspan=2, sticky="w", pady=(0, 8))
+        ttk.Separator(frame).grid(row=5, column=0, columnspan=2, sticky="ew", pady=4)
         gui = tk.StringVar(value=self.gui_mode.get())
         log = tk.StringVar(value=self.theme_mode.get())
-        for row, (label, value) in enumerate((("GUI theme", gui), ("Log theme", log))):
+        for row, (label, value) in enumerate((("GUI theme", gui), ("Log theme", log)), start=6):
             ttk.Label(frame, text=label).grid(row=row, column=0, sticky="w", padx=5, pady=6)
             ttk.Combobox(frame, textvariable=value, values=Appearance.MODES, state="readonly", width=14).grid(row=row, column=1, padx=5)
         def apply():
@@ -811,9 +842,9 @@ class App:
                 messagebox.showerror("Settings", str(exc), parent=dialog)
                 return
             dialog.destroy()
-        ttk.Button(frame, text="AI Diagnostics...", command=lambda: AIDiagnostics.save_settings(dialog, self)).grid(row=2, column=0, columnspan=2, pady=8)
-        ttk.Button(frame, text="Cancel", command=dialog.destroy).grid(row=3, column=0, pady=8)
-        ttk.Button(frame, text="Apply", command=apply).grid(row=3, column=1, pady=8)
+        ttk.Button(frame, text="AI Diagnostics...", command=lambda: AIDiagnostics.save_settings(dialog, self)).grid(row=8, column=0, columnspan=2, pady=8)
+        ttk.Button(frame, text="Cancel", command=dialog.destroy).grid(row=9, column=0, pady=8)
+        ttk.Button(frame, text="Apply", command=apply).grid(row=9, column=1, pady=8)
         dialog.grab_set()
 
     def theme(self):
