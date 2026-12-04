@@ -16,9 +16,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.03"
+VERSION = "0.1.04"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Fix journal context menu and remember successful SSH connections."
+VERSION_NOTE = "Add shared zoom and syntax highlighting to unit status and journal windows."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -163,7 +163,7 @@ def journal_command(source, boot, since, priority, unit, namespace, search, coun
         cmd.append("_UID=" + str(user_uid))
     return cmd
 
-def read_journal(cmd, connection=None, show_user=False, user_names=None, include_unit=False):
+def read_journal(cmd, connection=None, show_user=False, user_names=None, include_unit=False, timeout=None):
     if show_user and user_names is None:
         user_names = {}
     if show_user and not user_names:
@@ -177,7 +177,7 @@ def read_journal(cmd, connection=None, show_user=False, user_names=None, include
         except (OSError, subprocess.TimeoutExpired):
             pass
     rows = []
-    with Remote.stream(connection, cmd, timeout=60 if connection else 30) as (lines, state):
+    with Remote.stream(connection, cmd, timeout=timeout if timeout is not None else (60 if connection else 30)) as (lines, state):
         for line in lines:
             try:
                 item = json.loads(line)
@@ -580,7 +580,7 @@ class App:
         # Use the host and namespace of the displayed entry, not current filters.
         host = connection[0] + (":" + str(connection[1]) if connection[1] else "") if connection else "Local"
         if journal:
-            cmd = ["journalctl", "--no-pager", "--all", "--unit=" + unit]
+            cmd = ["journalctl", "--no-pager", "--all", "--output=json", "--unit=" + unit]
             if namespace != "Default":
                 cmd.append("--namespace=" + namespace)
         else:
@@ -593,8 +593,7 @@ class App:
         frame = ttk.Frame(win, padding=6)
         frame.pack(fill="both", expand=True)
         view = tk.Text(frame, wrap="none", font=self.log_font, state="disabled")
-        bg, fg = ("#171a20", "#d9dce1") if self.dark else ("#ffffff", "#202020")
-        view.configure(background=bg, foreground=fg)
+        self.apply_log_theme(view)
         sy = ttk.Scrollbar(frame, command=view.yview)
         sx = ttk.Scrollbar(frame, orient="horizontal", command=view.xview)
         view.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
@@ -608,23 +607,56 @@ class App:
             view.tag_add("sel", "1.0", "end-1c")
             return "break"
         view.bind("<Control-a>", select_all)
+        for key in ("plus", "equal", "KP_Add"):
+            win.bind("<Control-" + key + ">", lambda e: self.zoom(1))
+        for key in ("minus", "KP_Subtract"):
+            win.bind("<Control-" + key + ">", lambda e: self.zoom(-1))
+        win.bind("<Control-0>", lambda e: self.zoom(0))
+        view.bind("<Control-Button-4>", lambda e: self.zoom(1))
+        view.bind("<Control-Button-5>", lambda e: self.zoom(-1))
+        view.bind("<Control-MouseWheel>", self.zoom_wheel)
         results = queue.Queue()
         def worker():
             try:
-                result = Remote.run(connection, cmd, timeout=120 if journal else 20)
-                results.put((result.stdout + ("\n" + result.stderr if result.stderr else ""), result.returncode))
+                if journal:
+                    rows = read_journal(cmd, connection, timeout=120)
+                    rc = 0
+                else:
+                    result = Remote.run(connection, cmd, timeout=20)
+                    output = result.stdout + ("\n" + result.stderr if result.stderr else "")
+                    rows = [(line, classify_line(line)) for line in output.splitlines()]
+                    rc = result.returncode
+                if not rows:
+                    rows = [("No output.", "normal")]
+                results.put(([(line, tag, tuple(LnavColors.spans(line))) for line, tag in rows], rc))
             except Exception as exc:
-                results.put((str(exc), -1))
+                results.put(([(str(exc), "error", ())], -1))
+        def render(rows, rc, offset=0):
+            import time
+            deadline = time.monotonic() + .015
+            view.configure(state="normal")
+            while offset < len(rows):
+                line, tag, spans = rows[offset]
+                start = view.index("end-1c")
+                view.insert("end", line + "\n", tag)
+                for a, b, style in spans:
+                    view.tag_add("syntax_" + style, f"{start}+{a}c", f"{start}+{b}c")
+                offset += 1
+                if time.monotonic() >= deadline:
+                    break
+            view.configure(state="disabled")
+            if offset < len(rows):
+                status.set(f"Rendering {offset}/{len(rows)} entries...")
+                win.after(5, lambda: render(rows, rc, offset))
+            else:
+                status.set("Complete" if rc == 0 else "Command exit code: " + str(rc) + " (see output)")
         def poll():
             try:
-                output, rc = results.get_nowait()
+                rows, rc = results.get_nowait()
             except queue.Empty:
                 win.after(100, poll)
                 return
-            view.configure(state="normal")
-            view.insert("1.0", output or "No output.")
-            view.configure(state="disabled")
-            status.set("Complete" if rc == 0 else "Command exit code: " + str(rc) + " (see output)")
+            render(rows, rc)
         threading.Thread(target=worker, daemon=True).start()
         win.after(100, poll)
 
@@ -922,20 +954,23 @@ class App:
                 messagebox.showerror("Export", str(exc))
 
     def apply_theme(self):
+        self.apply_log_theme(self.view)
+
+    def apply_log_theme(self, view):
         bg, fg = ("#171a20", "#d9dce1") if self.dark else ("#ffffff", "#202020")
-        self.view.configure(background=bg, foreground=fg, selectbackground="#34699a", selectforeground="white")
-        self.view.tag_configure("error", foreground="#ff8585" if self.dark else "#a00000")
-        self.view.tag_configure("warning", foreground="#e8c46d" if self.dark else "#805200")
-        self.view.tag_configure("success", foreground="#85dba7" if self.dark else "#006b2a")
+        view.configure(background=bg, foreground=fg, selectbackground="#34699a", selectforeground="white")
+        view.tag_configure("error", foreground="#ff8585" if self.dark else "#a00000")
+        view.tag_configure("warning", foreground="#e8c46d" if self.dark else "#805200")
+        view.tag_configure("success", foreground="#85dba7" if self.dark else "#006b2a")
         enabled = self.syntax_colors.get()
         for name, colors in LnavColors.PALETTE.items():
-            self.view.tag_configure("syntax_" + name, foreground=colors[0 if self.dark else 1] if enabled else fg)
+            view.tag_configure("syntax_" + name, foreground=colors[0 if self.dark else 1] if enabled else fg)
         for i, colors in enumerate(LnavColors.IDENTIFIERS):
-            self.view.tag_configure("syntax_id" + str(i), foreground=colors[0 if self.dark else 1] if enabled else fg)
+            view.tag_configure("syntax_id" + str(i), foreground=colors[0 if self.dark else 1] if enabled else fg)
         for name in ("error", "warning", "success"):
             if not enabled:
-                self.view.tag_configure(name, foreground=fg)
-        self.view.tag_raise("sel")
+                view.tag_configure(name, foreground=fg)
+        view.tag_raise("sel")
 
     def open_settings(self):
         dialog = tk.Toplevel(self.root)
