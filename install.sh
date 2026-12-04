@@ -5,6 +5,16 @@ python3 -m compileall -q system_loger
 sudo apt-get install -y python3-tk
 sudo install -d /opt/system-loger/system_loger /usr/local/bin /usr/local/share/applications
 sudo install -m 644 system_loger/*.py /opt/system-loger/system_loger/
+# Record the installed source revision, not the current checkout at GUI runtime.
+if git rev-parse --verify HEAD >/dev/null 2>&1; then
+    commit=$(git rev-parse HEAD)
+    commit_date=$(git show -s --format=%cs HEAD)
+else
+    commit="unknown"
+    commit_date="unknown"
+fi
+printf '%s\n%s\n' "$commit" "$commit_date" | sudo tee /opt/system-loger/system_loger/build-info.txt >/dev/null
+
 sudo install -m 755 launcher /usr/local/bin/system-loger
 sudo install -m 644 system-loger.desktop /usr/local/share/applications/system-loger.desktop
 echo "Installed. Run system-loger as your normal user."
