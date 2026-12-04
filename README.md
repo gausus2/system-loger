@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.20** (2026-12-04).
+Current version: **0.1.21** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.21 | 2026-12-04 | Discover User units by streaming UID-filtered journal JSON metadata instead of field enumeration. |
 | 0.1.20 | 2026-12-04 | Fix User source unit discovery and filtering across system and user journal fields, retaining selected UID. |
 | 0.1.19 | 2026-12-04 | Remove 80% and 90% GUI scaling presets; custom scaling remains available. |
 | 0.1.18 | 2026-12-04 | Allow custom GUI scaling from 75% to 200% in the editable dropdown. |
