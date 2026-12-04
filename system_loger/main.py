@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons
 
-VERSION = "0.1.16"
+VERSION = "0.1.17"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Add configurable GUI scaling, font sizes and small system-theme toolbar icons."
+VERSION_NOTE = "Add 80% and 90% GUI scaling options."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
