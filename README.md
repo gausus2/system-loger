@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.17** (2026-12-04).
+Current version: **0.1.18** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.18 | 2026-12-04 | Allow custom GUI scaling from 75% to 200% in the editable dropdown. |
 | 0.1.17 | 2026-12-04 | Add 80% and 90% GUI scaling options. |
 | 0.1.16 | 2026-12-04 | Add persistent GUI scaling, GUI/log font sizes, display information and optional system-theme toolbar icons. |
 | 0.1.15 | 2026-12-04 | Color severity shortcut hints and emphasize the displayed entry count in the status bar. |
@@ -105,4 +106,4 @@ The Source menu offers System, Kernel and User. Use **Open log** to select a fil
 
 ### Display and icons
 
-Settings provides GUI and log themes, GUI/log font sizes (System or 8–24 pt), GUI scaling (Auto or 80–200%) and system icons (System or None). Auto uses Tk's startup DPI; manual percentages are relative to 96 DPI. Tk scaling affects point-sized fonts; fixed pixel dimensions and per-monitor DPI changes are not fully handled by Tk 8.6. Settings displays screen size and effective Tk DPI/scaling. Ctrl+0 resets log zoom to the selected default. Small toolbar icons use the detected desktop icon theme via GTK 3 if its Python bindings are already installed, otherwise a best-effort PNG lookup. Missing icons fall back to text-only buttons. No new required packages.
+Settings provides GUI and log themes, GUI/log font sizes (System or 8–24 pt), GUI scaling (Auto, presets or any whole percentage from 75–200%) and system icons (System or None). Auto uses Tk's startup DPI; manual percentages are relative to 96 DPI. Tk scaling affects point-sized fonts; fixed pixel dimensions and per-monitor DPI changes are not fully handled by Tk 8.6. Settings displays screen size and effective Tk DPI/scaling. Ctrl+0 resets log zoom to the selected default. Small toolbar icons use the detected desktop icon theme via GTK 3 if its Python bindings are already installed, otherwise a best-effort PNG lookup. Missing icons fall back to text-only buttons. No new required packages.
