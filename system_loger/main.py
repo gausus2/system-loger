@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons
 
-VERSION = "0.1.26"
+VERSION = "0.1.27"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Format boot time as hours, minutes, seconds and microseconds."
+VERSION_NOTE = "Add a fixed column header above the main journal view."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -573,13 +573,20 @@ class App:
         self.default_font_size = self.log_font.cget("size")
         self.apply_display_settings()
         self.view = tk.Text(panel, wrap="none", font=self.log_font, undo=False)
+        self.log_header = tk.Canvas(panel, highlightthickness=0, bd=0)
+        self.header_label = self.log_header.create_text(0, 0, anchor="nw", font=self.log_font, text="Date / Time          Level   Unit / Process: Message")
+        self.log_header.grid(row=0, column=0, sticky="ew")
         sy = ttk.Scrollbar(panel, command=self.view.yview)
         sx = ttk.Scrollbar(panel, orient="horizontal", command=self.view.xview)
-        self.view.configure(yscrollcommand=sy.set, xscrollcommand=sx.set, state="disabled")
-        self.view.grid(row=0, column=0, sticky="nsew")
-        sy.grid(row=0, column=1, sticky="ns")
-        sx.grid(row=1, column=0, sticky="ew")
-        panel.rowconfigure(0, weight=1)
+        def scroll_header(first, last):
+            sx.set(first, last)
+            self.position_log_header(first, last)
+        self.view.configure(yscrollcommand=sy.set, xscrollcommand=scroll_header, state="disabled")
+        self.view.grid(row=1, column=0, sticky="nsew")
+        sy.grid(row=1, column=1, sticky="ns")
+        sx.grid(row=2, column=0, sticky="ew")
+        self.log_header.bind("<Configure>", lambda event: self.position_log_header(*self.view.xview()))
+        panel.rowconfigure(1, weight=1)
         panel.columnconfigure(0, weight=1)
         self.view.bind("<Button-3>", self.log_context_menu)
         self.view.bind("<Control-a>", self.select_all)
@@ -1111,6 +1118,7 @@ class App:
         current = self.log_font.cget("size")
         size = self.default_font_size if step == 0 else (1 if current > 0 else -1) * max(6, min(36, abs(current) + step))
         self.log_font.configure(size=size)
+        self.resize_log_header()
         return "break"
 
     def zoom_wheel(self, event):
@@ -1145,6 +1153,31 @@ class App:
 
     def apply_theme(self):
         self.apply_log_theme(self.view)
+        self.log_header.configure(background="#30343b" if self.dark else "#e2e5e9")
+        self.log_header.itemconfigure(self.header_label, fill="#e2e5e9" if self.dark else "#202020")
+        self.resize_log_header()
+
+    def resize_log_header(self):
+        self.log_header.configure(height=self.log_font.metrics("linespace") + 6)
+        self.position_log_header(*self.view.xview())
+
+    def position_log_header(self, first, last):
+        # Keep the header horizontally aligned with the unwrapped Text view.
+        inset = sum(self.view.winfo_pixels(self.view.cget(key)) for key in ("padx", "borderwidth", "highlightthickness"))
+        width = max(1, self.view.winfo_width() - 2 * inset)
+        fraction = float(last) - float(first)
+        offset = round(float(first) * width / fraction) if fraction > 0 else 0
+        self.log_header.coords(self.header_label, inset - offset, 3)
+
+    def set_log_header(self, journal, monotonic, show_user):
+        if journal:
+            boot = f"{'Boot time (h:m:s.us)':20}" if monotonic else ""
+            sender = "User / Unit / Process: Message" if show_user else "Unit / Process: Message"
+            label = f"{boot}{'Date / Time':19}  {'Level':6}  {sender}"
+        else:
+            label = "Log file contents"
+        self.log_header.itemconfigure(self.header_label, text=label)
+        self.resize_log_header()
 
     def apply_log_theme(self, view):
         bg, fg = ("#171a20", "#d9dce1") if self.dark else ("#ffffff", "#202020")
@@ -1177,6 +1210,8 @@ class App:
         if hasattr(self, "log_font"):
             self.default_font_size = tkfont.nametofont("TkFixedFont").cget("size")
             self.log_font.configure(size=self.default_font_size)
+        if hasattr(self, "log_header"):
+            self.resize_log_header()
         if hasattr(self, "unit_font"):
             self.unit_font.configure(size=max(8, abs(tkfont.nametofont("TkDefaultFont").cget("size")) - 2))
         if hasattr(self, "status_font"):
@@ -1304,11 +1339,12 @@ class App:
         self.warning_count.set("Warnings: —")
         def worker():
             try:
+                journal = source != "File" or is_journal_file(path)
                 rows = [(line, tag, None) for line, tag in read_file(path, count, search, first, cmd, monotonic=monotonic)] if source == "File" else read_journal(cmd, connection, show_user, user_names, include_unit=True, monotonic=monotonic)
                 prepared = [(line, tag, tuple(LnavColors.spans(line)), unit) for line, tag, unit in rows]
-                self.results.put((generation, prepared, None))
+                self.results.put((generation, prepared, None, (journal, monotonic, show_user)))
             except Exception as exc:
-                self.results.put((generation, [], str(exc)))
+                self.results.put((generation, [], str(exc), None))
         threading.Thread(target=worker, daemon=True).start()
 
     def poll(self):
@@ -1357,7 +1393,7 @@ class App:
             if key == self.unit_context() and self.unit_dialog is not None:
                 self.unit_dialog.render()
         try:
-            generation, rows, error = self.results.get_nowait()
+            generation, rows, error, header = self.results.get_nowait()
         except queue.Empty:
             pass
         else:
@@ -1369,6 +1405,7 @@ class App:
                 return
             self.line_units.clear()
             if error:
+                self.log_header.itemconfigure(self.header_label, text="Journal / log read error")
                 self.display_context = None
                 self.pending_jump = None
                 self.busy = False
@@ -1378,6 +1415,7 @@ class App:
                 self.view.configure(state="disabled")
                 self.status.set(error)
             else:
+                self.set_log_header(*header)
                 self.view.configure(state="normal")
                 self.view.delete("1.0", "end")
                 self.view.configure(state="disabled")
