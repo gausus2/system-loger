@@ -8,7 +8,7 @@ from tkinter import ttk
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "system-loger" / "settings.json"
 MODES = ("System", "Light", "Dark")
 
-SCALES = ("Auto", "100%", "125%", "150%", "175%", "200%")
+SCALES = ("Auto", "80%", "90%", "100%", "125%", "150%", "175%", "200%")
 SIZES = ("System",) + tuple(str(n) for n in range(8, 25))
 
 def load():
