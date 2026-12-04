@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.11"
+VERSION = "0.1.12"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Simplify default terminal command launch and suppress Python startup SyntaxWarning messages."
+VERSION_NOTE = "Prefer the system default terminal and use the verified single command argument."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 NAV_HINT = "e / E: Error    w / W: Warning    i / I: Notice    (Next / Previous)"
 
@@ -592,13 +592,13 @@ class App:
         if not re.fullmatch(r"[A-Za-z0-9_:@.\\-]+\.service", unit) or unit.startswith("-"):
             return
         desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower().split(":")
-        # Prefer the desktop user preference, then the system terminal interface.
-        if "xfce" in desktop and shutil.which("exo-open"):
-            terminal = "exo-open"
+        # Prefer the system terminal interface on Debian/Ubuntu.
+        if shutil.which("x-terminal-emulator"):
+            terminal = "x-terminal-emulator"
         elif shutil.which("xdg-terminal-exec"):
             terminal = "xdg-terminal-exec"
-        elif shutil.which("x-terminal-emulator"):
-            terminal = "x-terminal-emulator"
+        elif "xfce" in desktop and shutil.which("exo-open"):
+            terminal = "exo-open"
         else:
             messagebox.showerror("Edit service", "No default terminal launcher found (exo-open, xdg-terminal-exec or x-terminal-emulator).", parent=self.root)
             return
@@ -634,25 +634,22 @@ class App:
             elif terminal == "xdg-terminal-exec":
                 launch = [terminal, "--"] + argv
             else:
-                launch = [terminal, "-e"] + argv
-            process = subprocess.Popen(launch, start_new_session=True, env=env,
-                                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                       text=True, errors="replace")
+                launch = [terminal, "-e", shlex.join(argv)]
+            process = subprocess.Popen(launch, env=env)
         except OSError as exc:
             messagebox.showerror("Edit service", str(exc), parent=self.root)
             return
         results = queue.Queue()
         def watch_terminal():
-            _, stderr = process.communicate()
-            results.put((process.returncode, stderr))
+            results.put(process.wait())
         def check_terminal():
             try:
-                rc, stderr = results.get_nowait()
+                rc = results.get_nowait()
             except queue.Empty:
                 self.root.after(250, check_terminal)
                 return
             if rc != 0:
-                messagebox.showerror("Terminal startup / exit", stderr.strip() or f"{terminal} exited with code {rc}.", parent=self.root)
+                messagebox.showerror("Terminal startup / exit", f"{terminal} exited with code {rc}.", parent=self.root)
         threading.Thread(target=watch_terminal, daemon=True).start()
         self.root.after(250, check_terminal)
 
