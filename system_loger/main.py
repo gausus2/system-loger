@@ -16,9 +16,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.06"
+VERSION = "0.1.07"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Add NOTICE navigation with i/I and persistent keyboard shortcut hints in log footers."
+VERSION_NOTE = "Fix severity navigation across consecutive entries with the same priority."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 NAV_HINT = "e / E: Error    w / W: Warning    i / I: Notice    (Next / Previous)"
 
@@ -937,25 +937,25 @@ class App:
             return "break"
         if main and self.live:
             self.toggle_live()
-        # Start at the selected entry or text cursor; skip the current line.
+        # Tk merges adjacent entries carrying the same tag into one range.
+        # Check the immediate neighbouring line before searching other ranges.
         origin = view.index("insert linestart")
-        if backwards:
-            match = view.tag_prevrange(tag, origin, "1.0")
-        else:
-            match = view.tag_nextrange(tag, origin + " +1line", "end")
-        if not match:
+        candidate = view.index(origin + (" -1line" if backwards else " +1line"))
+        target = None
+        if view.compare(candidate, "<" if backwards else ">", origin) and view.compare(candidate, "<", "end-1c"):
+            if tag in view.tag_names(candidate):
+                target = candidate
+            elif backwards:
+                match = view.tag_prevrange(tag, candidate, "1.0")
+                if match:
+                    target = view.index(match[1] + " -1c linestart")
+            else:
+                match = view.tag_nextrange(tag, candidate, "end")
+                if match:
+                    target = view.index(match[0] + " linestart")
+        if target is None:
             status.set("No " + ("previous " if backwards else "next ") + tag + " in displayed log")
             return "break"
-        start, end = match
-        # Adjacent entries with the same severity form one Tk tag range.
-        # Jump one physical line at a time, even inside a merged range.
-        if backwards:
-            last = view.index(end + " -1c linestart")
-            limit = view.index(origin + " -1line linestart")
-            target = last if view.compare(last, "<=", limit) else limit
-        else:
-            limit = view.index(origin + " +1line linestart")
-            target = start if view.compare(start, ">=", limit) else limit
         view.tag_remove("sel", "1.0", "end")
         view.tag_add("sel", target, target + " lineend")
         view.mark_set("insert", target)
