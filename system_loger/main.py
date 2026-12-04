@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons
 
-VERSION = "0.1.20"
+VERSION = "0.1.21"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Fix Unit discovery and filtering for User logs."
+VERSION_NOTE = "Discover User units directly from UID-filtered journal records."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -120,7 +120,23 @@ def discover_units(source, namespace, connection=None, user_uid=None):
     ]
     fields = USER_UNIT_FIELDS if source == "User" else ("_SYSTEMD_UNIT", "UNIT", "OBJECT_SYSTEMD_UNIT")
     if source == "User":
-        commands = []  # Do not query the SSH login user manager for another UID.
+        # Read the same UID-filtered records as the log view, instead of relying
+        # on journalctl --field enumeration with matches.
+        cmd = journal + ["--all", "--output=json", "--output-fields=" + ",".join(fields)]
+        try:
+            with Remote.stream(connection, cmd, timeout=120) as (lines, state):
+                for line in lines:
+                    try:
+                        item = json.loads(line)
+                    except ValueError:
+                        continue
+                    for field in fields:
+                        name = item.get(field)
+                        if isinstance(name, str) and re.fullmatch(r"[^/\s]+\.[a-z][a-z0-9-]*", name):
+                            found.setdefault(name, {})
+        except (OSError, subprocess.TimeoutExpired, RuntimeError):
+            pass  # Retain any units already discovered before an interrupted read.
+        return dict(sorted(found.items(), key=lambda item: (not item[0].endswith(".service"), item[0].casefold())))
     commands += [journal + ["--field=" + field] for field in fields]
     for cmd in commands:
         try:
