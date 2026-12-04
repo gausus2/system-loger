@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons, FindLog
 
-VERSION = "0.1.29"
+VERSION = "0.1.30"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Install a dedicated application icon for the Linux desktop menu."
+VERSION_NOTE = "Add green estimated boot-time markers to status timelines."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
