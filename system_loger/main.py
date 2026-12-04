@@ -16,9 +16,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.02"
+VERSION = "0.1.03"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Right-click journal entries to inspect systemd unit status and the complete unit journal."
+VERSION_NOTE = "Fix journal context menu and remember successful SSH connections."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -412,6 +412,7 @@ class App:
         self.remote_namespaces = []
         self.connection_label = tk.StringVar(value="Local")
         self.connection_pending = False
+        self.saved_connections = Remote.load_connections()
         self.connection_generation = 0
         config = Appearance.load()
         self.theme_mode = tk.StringVar(value=config["log"])
@@ -455,7 +456,10 @@ class App:
         hostbar.pack(fill="x")
         ttk.Label(hostbar, text="Host:").pack(side="left")
         ttk.Label(hostbar, textvariable=self.connection_label).pack(side="left", padx=6)
-        ttk.Button(hostbar, text="SSH...", command=self.open_connection).pack(side="right")
+        self.ssh_menu = tk.Menu(hostbar, tearoff=False)
+        ssh_button = ttk.Menubutton(hostbar, text="SSH...", menu=self.ssh_menu)
+        ssh_button.pack(side="right")
+        self.refresh_ssh_menu()
         ttk.Button(hostbar, text="Local", command=lambda: self.set_connection(None)).pack(side="right", padx=4)
         toolbar = ttk.Frame(root, padding=8)
         toolbar.pack(fill="x")
@@ -550,7 +554,10 @@ class App:
         self.refresh()
 
     def log_context_menu(self, event):
-        menu = tk.Menu(self.root, tearoff=False)
+        if not hasattr(self, "log_menu"):
+            self.log_menu = tk.Menu(self.root, tearoff=False)
+        menu = self.log_menu
+        menu.delete(0, "end")
         line = int(self.view.index(f"@{event.x},{event.y}").split(".")[0])
         context = getattr(self, "display_context", None)
         unit = self.line_units.get(line) if not self.busy and context and context[2] in ("System", "Kernel") else None
@@ -567,7 +574,7 @@ class App:
             menu.tk_popup(event.x_root, event.y_root)
         finally:
             menu.grab_release()
-            menu.destroy()
+        return "break"
 
     def open_unit_detail(self, connection, namespace, unit, journal):
         # Use the host and namespace of the displayed entry, not current filters.
@@ -621,6 +628,60 @@ class App:
         threading.Thread(target=worker, daemon=True).start()
         win.after(100, poll)
 
+    def refresh_ssh_menu(self):
+        self.ssh_menu.delete(0, "end")
+        for connection in self.saved_connections:
+            label = connection[0] + (":" + str(connection[1]) if connection[1] else "")
+            self.ssh_menu.add_command(label=label, command=lambda c=connection: self.connect_ssh(c))
+        if self.saved_connections:
+            self.ssh_menu.add_separator()
+        self.ssh_menu.add_command(label="New SSH connection...", command=self.open_connection)
+        if self.saved_connections:
+            remove = tk.Menu(self.ssh_menu, tearoff=False)
+            for connection in self.saved_connections:
+                label = connection[0] + (":" + str(connection[1]) if connection[1] else "")
+                remove.add_command(label=label, command=lambda c=connection: self.remove_connection(c))
+            self.ssh_menu.add_cascade(label="Remove saved connection", menu=remove)
+            self.ssh_remove_menu = remove
+
+    def remove_connection(self, connection):
+        updated = [c for c in self.saved_connections if c != connection]
+        try:
+            Remote.save_connections(updated)
+        except OSError as exc:
+            messagebox.showerror("SSH connections", str(exc), parent=self.root)
+            return
+        self.saved_connections = updated
+        self.refresh_ssh_menu()
+
+    def remember_connection(self, connection):
+        if connection in self.saved_connections:
+            return
+        updated = self.saved_connections + [connection]
+        try:
+            Remote.save_connections(updated)
+        except OSError as exc:
+            messagebox.showwarning("SSH connections", "Connected, but could not save connection: " + str(exc), parent=self.root)
+            return
+        self.saved_connections = updated
+        self.refresh_ssh_menu()
+
+    def connect_ssh(self, connection):
+        if self.connection_pending:
+            return
+        self.connection_pending = True
+        generation = self.connection_generation
+        self.status.set("Connecting to " + connection[0] + "...")
+        def worker():
+            try:
+                result = Remote.run(connection, ["journalctl", "--version"], timeout=15)
+                if result.returncode:
+                    raise RuntimeError(result.stderr.strip() or "SSH or journalctl failed")
+                self.connection_results.put((generation, connection, [], None))
+            except Exception as exc:
+                self.connection_results.put((generation, connection, [], str(exc)))
+        threading.Thread(target=worker, daemon=True).start()
+
     def open_connection(self):
         if self.connection_pending:
             return
@@ -642,18 +703,7 @@ class App:
                 messagebox.showerror("SSH", str(exc), parent=dialog)
                 return
             dialog.destroy()
-            self.connection_pending = True
-            generation = self.connection_generation
-            self.status.set("Connecting to " + connection[0] + "...")
-            def worker():
-                try:
-                    result = Remote.run(connection, ["journalctl", "--version"], timeout=15)
-                    if result.returncode:
-                        raise RuntimeError(result.stderr.strip() or "SSH or journalctl failed")
-                    self.connection_results.put((generation, connection, [], None))
-                except Exception as exc:
-                    self.connection_results.put((generation, connection, [], str(exc)))
-            threading.Thread(target=worker, daemon=True).start()
+            self.connect_ssh(connection)
         ttk.Button(frame, text="Connect", command=connect).grid(row=3, column=1, sticky="e")
         ttk.Button(frame, text="Cancel", command=dialog.destroy).grid(row=3, column=0)
         dialog.grab_set()
@@ -1007,6 +1057,7 @@ class App:
                 messagebox.showerror("SSH connection", error, parent=self.root)
             else:
                 self.set_connection(connection)
+                self.remember_connection(connection)
         while True:
             try:
                 key, units = self.unit_results.get_nowait()
