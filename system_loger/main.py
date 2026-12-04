@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics
 
-VERSION = "0.1.10"
+VERSION = "0.1.11"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Use the desktop or system preferred terminal for interactive service editing."
+VERSION_NOTE = "Simplify default terminal command launch and suppress Python startup SyntaxWarning messages."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 NAV_HINT = "e / E: Error    w / W: Warning    i / I: Notice    (Next / Previous)"
 
@@ -624,17 +624,18 @@ class App:
                 "The service will not be restarted automatically by System Loger. Continue?",
                 parent=self.root):
             return
-        # Keep the terminal open until Enter so failures are visible.
-        script = '"$@"; rc=$?; printf "\\nExit code: %s\\nPress Enter to close. " "$rc"; read -r _; exit "$rc"'
-        shell = ["sh", "-c", script, "system-loger"] + argv
+        # Pass the editor command directly to the preferred terminal launcher.
+        env = os.environ.copy()
+        warnings = env.get("PYTHONWARNINGS", "")
+        env["PYTHONWARNINGS"] = (warnings + "," if warnings else "") + "ignore::SyntaxWarning"
         try:
             if terminal == "exo-open":
-                launch = [terminal, "--launch", "TerminalEmulator", shlex.join(shell)]
+                launch = [terminal, "--launch", "TerminalEmulator", shlex.join(argv)]
             elif terminal == "xdg-terminal-exec":
-                launch = [terminal, "--"] + shell
+                launch = [terminal, "--"] + argv
             else:
-                launch = [terminal, "-e"] + shell
-            process = subprocess.Popen(launch, start_new_session=True,
+                launch = [terminal, "-e"] + argv
+            process = subprocess.Popen(launch, start_new_session=True, env=env,
                                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                        text=True, errors="replace")
         except OSError as exc:
