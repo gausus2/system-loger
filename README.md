@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.21** (2026-12-04).
+Current version: **0.1.22** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.22 | 2026-12-04 | Add User Status with UID-filtered statistics, timeline, and AI Diagnostics. |
 | 0.1.21 | 2026-12-04 | Discover User units by streaming UID-filtered journal JSON metadata instead of field enumeration. |
 | 0.1.20 | 2026-12-04 | Fix User source unit discovery and filtering across system and user journal fields, retaining selected UID. |
 | 0.1.19 | 2026-12-04 | Remove 80% and 90% GUI scaling presets; custom scaling remains available. |
@@ -110,3 +111,7 @@ The Source menu offers System, Kernel and User. Use **Open log** to select a fil
 ### Display and icons
 
 Settings provides GUI and log themes, GUI/log font sizes (System or 8–24 pt), GUI scaling (Auto, presets or any whole percentage from 75–200%) and system icons (System or None). Auto uses Tk's startup DPI; manual percentages are relative to 96 DPI. Tk scaling affects point-sized fonts; fixed pixel dimensions and per-monitor DPI changes are not fully handled by Tk 8.6. Settings displays screen size and effective Tk DPI/scaling. Ctrl+0 resets log zoom to the selected default. Small toolbar icons use the detected desktop icon theme via GTK 3 if its Python bindings are already installed, otherwise a best-effort PNG lookup. Missing icons fall back to text-only buttons. No new required packages.
+
+### User Status
+
+User Status reuses System Status with an independent user selector, initially using the selected user from the main window if available. Select an account to filter by journal `_UID`, or All users for all accessible records (same scope as Source: User / All users). Includes the same periods, severity counts, timeline, repeated messages and AI Diagnostics. Current failed user units are checked only for a selected account matching the local or SSH login UID and when its user manager is accessible; other accounts are explicitly marked as not checked. Timeline jumps require the same host, namespace and User selection in the main window. System Status is unchanged.
