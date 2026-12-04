@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons
 
-VERSION = "0.1.25"
+VERSION = "0.1.26"
 VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Add optional monotonic boot-time timestamps to journal lines."
+VERSION_NOTE = "Format boot time as hours, minutes, seconds and microseconds."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -198,10 +198,12 @@ def monotonic_prefix(item):
         value = int(item["__MONOTONIC_TIMESTAMP"])
         if value >= 0:
             seconds, micros = divmod(value, 1000000)
-            return f"[{seconds:10d}.{micros:06d}]  "
+            hours, remainder = divmod(seconds, 3600)
+            minutes, seconds = divmod(remainder, 60)
+            return f"[{hours:04d}:{minutes:02d}:{seconds:02d}.{micros:06d}]  "
     except (KeyError, TypeError, ValueError):
         pass
-    return f"[{'--':>17}]  "
+    return "[----:--:--.------]  "
 
 
 def read_journal(cmd, connection=None, show_user=False, user_names=None, include_unit=False, timeout=None, monotonic=False):
@@ -1499,7 +1501,7 @@ class App:
             pos = self.view.index(index + "+1c")
             line_start = self.view.index(index + " linestart")
             before = self.view.get(line_start, index)
-            if before and not re.fullmatch(r"\[(?: *\d+\.\d{6}| +--)\]  ", before):
+            if before and not re.fullmatch(r"\[(?:\d{4,}:\d{2}:\d{2}\.\d{6}|----:--:--\.------)\]  ", before):
                 continue
             body = self.view.get(index + f"+{len(prefix)}c", index + f"+{len(prefix) + len(expected) + 256}c")
             if context[2] == "User" and body.startswith("["):
