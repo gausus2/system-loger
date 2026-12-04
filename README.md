@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.25** (2026-12-04).
+Current version: **0.1.26** (2026-12-04).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.26 | 2026-12-04 | Format boot time as HHHH:MM:SS.ffffff, retaining microsecond precision and timeline navigation. |
 | 0.1.25 | 2026-12-04 | Add optional monotonic boot-time timestamps with microsecond precision to journal lines. |
 | 0.1.24 | 2026-12-04 | Include PID and unit metadata in status scans so timeline sender labels match the main journal. |
 | 0.1.23 | 2026-12-04 | Automatically adjust journal filters and load a short interval for missing timeline messages. |
@@ -121,4 +122,4 @@ User Status reuses System Status with an independent user selector, initially us
 
 Timeline double-click first searches the displayed journal. If missing, it selects the captured host and namespace, clears restrictive filters, loads approximately one minute either side of the first occurrence, and retries after rendering. System Status can fall back to User / All users to include accessible user-journal records. This changes the main window filters and stops auto refresh; it does not modify journal files.
 
-**Boot time:** Toggle the checkbox to show the journal's `__MONOTONIC_TIMESTAMP` as seconds and six fractional digits at the far left of each journal entry, before the existing date/time. This is the recorded monotonic receipt time for that entry's boot (microseconds, not nanoseconds; suspend time is excluded). Works with local and SSH journals and binary journal files; plain text logs are unchanged. Unit journal windows use the setting when opened. Timeline jumps work with or without the prefix. Default is off.
+**Boot time:** Toggle the checkbox to show the journal's `__MONOTONIC_TIMESTAMP` as hours:minutes:seconds and six fractional digits (HHHH:MM:SS.ffffff; hours continue beyond 24) at the far left of each journal entry, before the existing date/time. This is the recorded monotonic receipt time for that entry's boot (microseconds, not nanoseconds; suspend time is excluded). Works with local and SSH journals and binary journal files; plain text logs are unchanged. Unit journal windows use the setting when opened. Timeline jumps work with or without the prefix. Default is off.
