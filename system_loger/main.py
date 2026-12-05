@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons, FindLog
 
-VERSION = "0.1.31"
-VERSION_DATE = "2026-12-04"
-VERSION_NOTE = "Separate boot timeline with second-resolution labels and clickable timestamps."
+VERSION = "0.1.32"
+VERSION_DATE = "2026-12-05"
+VERSION_NOTE = "Double-click repeated status messages to jump to their first journal occurrence."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
