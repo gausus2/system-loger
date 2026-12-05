@@ -179,10 +179,11 @@ class StatusWindow(tk.Toplevel):
         self.view.bind("<Control-a>", self.select_all)
         self.view.bind("<Control-c>", self.copy_selected)
         self.jump_targets = {}
+        self.view.tag_configure("status_selected", background="#34699a", foreground="#ffffff")
         self.view.bind("<Double-Button-1>", self.jump_to_first)
         footer = ttk.Frame(self, padding=6)
         footer.pack(fill="x")
-        ttk.Label(footer, text="Double-click a repeated message or its timestamp to jump to the first occurrence.").pack(side="left")
+        ttk.Label(footer, text="Double-click a message or timestamp below TOP 30 to jump to its first occurrence in the main journal.").pack(side="left")
         ttk.Button(footer, text="Copy all", command=lambda: app.clipboard(self.view.get("1.0", "end-1c"))).pack(side="right")
         self.ai_button = ttk.Button(footer, text="AI Diagnostics", command=self.open_ai, state="disabled")
         self.ai_button.pack(side="right", padx=6)
@@ -211,6 +212,10 @@ class StatusWindow(tk.Toplevel):
         for tag in self.view.tag_names(index):
             if tag in self.jump_targets:
                 target = self.jump_targets[tag]
+                self.view.tag_remove("status_selected", "1.0", "end")
+                self.view.tag_remove("sel", "1.0", "end")
+                self.view.tag_add("status_selected", index + " linestart", index + " lineend")
+                self.view.tag_raise("status_selected")
                 error = self.app.jump_to_message(self.connection, self.namespace, *target,
                                                  user_mode=self.user_mode, user_uid=self.scanned_uid)
                 if error:
@@ -256,6 +261,7 @@ class StatusWindow(tk.Toplevel):
 
     def start(self):
         self.jump_targets.clear()
+        self.view.tag_remove("status_selected", "1.0", "end")
         self.ai_button.configure(state="disabled")
         self.run_button.configure(state="disabled")
         self.period_menu.configure(state="disabled")
