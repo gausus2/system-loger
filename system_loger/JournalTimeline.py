@@ -53,7 +53,7 @@ class Timeline(ttk.Frame):
         self.canvas.pack(fill="x")
         self.canvas.bind("<Configure>", lambda e: self.draw())
         self.canvas.bind("<Button-1>", self.click)
-        self.hint = tk.StringVar(value="Click an error/warning interval or a boot marker.")
+        self.hint = tk.StringVar(value="Click a bar for details or a boot marker for time. Double-click a message in TOP 30 to jump to the journal.")
         ttk.Label(self, textvariable=self.hint).pack(anchor="w")
         self.app = app
         self.connection = parent.connection
@@ -62,7 +62,7 @@ class Timeline(ttk.Frame):
     def set_data(self, data):
         self.data = data
         self.selected = None
-        self.hint.set("Click an error/warning interval or a boot marker.")
+        self.hint.set("Click a bar for details or a boot marker for time. Double-click a message in TOP 30 to jump to the journal.")
         self.draw()
 
     def draw(self):
