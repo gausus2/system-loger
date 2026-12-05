@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.31** (2026-12-04).
+Current version: **0.1.32** (2026-12-05).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.32 | 2026-12-05 | Jump directly from repeated messages and their timestamps in System Status or User Status to the first journal occurrence. |
 | 0.1.31 | 2026-12-04 | Separate boot markers into an aligned timeline strip with time labels and clickable date/time. |
 | 0.1.30 | 2026-12-04 | Add green estimated boot-time markers to System Status and User Status timelines. |
 | 0.1.29 | 2026-12-04 | Install a bundled application icon in the desktop icon theme and register it in the application menu. |
@@ -140,3 +141,5 @@ The installer registers System Loger in the desktop application menu (System cat
 Status timelines show green Boot (approx.) markers for boot IDs present in the scanned records. Boot time is estimated from the earliest available monotonic timestamp for each boot and its corresponding wall-clock timestamp. Clock changes, suspend and missing early records can affect the estimate. Clicking an interval also lists the boot times within it. Boot markers do not contribute to warning/error totals. User Status can only detect boots represented in the selected user's accessible journal records.
 
 The boot timeline is displayed in a separate strip below the error/warning chart, using the same time axis. Marker labels show HH:MM:SS where space permits; clicking a green marker shows its full estimated boot date/time. This leaves the existing severity aggregation and click-to-inspect behavior unchanged.
+
+Double-click any message or its timestamp in the TOP 30 REPEATED ERROR / WARNING MESSAGES section of System Status or User Status to jump to its first occurrence within the scanned period. The existing timeline jump logic automatically adjusts the main journal filters and loads the required interval when necessary.
