@@ -19,7 +19,7 @@ Reuse only relevant, tested log-reading, timestamp, priority, unit-type and high
 
 ## Status
 
-Current version: **0.1.32** (2026-12-05).
+Current version: **0.1.33** (2026-12-05).
 
 Stable development milestone, with user-tested core GUI features. Includes local and SSH journals, dynamic user and unit discovery, namespace filtering, text/gzip/native journal files, syntax highlighting, zoom, System Status with severity statistics and an interactive timeline, and optional AI diagnostics through ChatGPT in a browser or the OpenAI API. API analysis has not yet been verified with a funded account. Journal visibility depends on permissions. Debian packaging and formal regression tests remain planned.
 
@@ -27,6 +27,7 @@ Stable development milestone, with user-tested core GUI features. Includes local
 
 | Version | Date | Changes |
 | --- | --- | --- |
+| 0.1.33 | 2026-12-05 | Highlight the double-clicked status report line and clarify mouse navigation instructions. |
 | 0.1.32 | 2026-12-05 | Jump directly from repeated messages and their timestamps in System Status or User Status to the first journal occurrence. |
 | 0.1.31 | 2026-12-04 | Separate boot markers into an aligned timeline strip with time labels and clickable date/time. |
 | 0.1.30 | 2026-12-04 | Add green estimated boot-time markers to System Status and User Status timelines. |
