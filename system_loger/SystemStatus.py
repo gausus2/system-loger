@@ -178,8 +178,11 @@ class StatusWindow(tk.Toplevel):
         self.view.bind("<Control-MouseWheel>", app.zoom_wheel)
         self.view.bind("<Control-a>", self.select_all)
         self.view.bind("<Control-c>", self.copy_selected)
+        self.jump_targets = {}
+        self.view.bind("<Double-Button-1>", self.jump_to_first)
         footer = ttk.Frame(self, padding=6)
         footer.pack(fill="x")
+        ttk.Label(footer, text="Double-click a repeated message or its timestamp to jump to the first occurrence.").pack(side="left")
         ttk.Button(footer, text="Copy all", command=lambda: app.clipboard(self.view.get("1.0", "end-1c"))).pack(side="right")
         self.ai_button = ttk.Button(footer, text="AI Diagnostics", command=self.open_ai, state="disabled")
         self.ai_button.pack(side="right", padx=6)
@@ -202,6 +205,17 @@ class StatusWindow(tk.Toplevel):
         report = (f"User scope: {self.scanned_user} (journal UID filter)\n" if self.user_mode else "") + f"Namespace: {self.namespace}\n{self.summary.get()} | {self.error_summary.get()} | {self.warning_summary.get()}\n\n"
         report += self.view.get("1.0", "end-1c")
         AIDiagnostics.AIWindow(self, self.app, report)
+
+    def jump_to_first(self, event):
+        index = self.view.index(f"@{event.x},{event.y}")
+        for tag in self.view.tag_names(index):
+            if tag in self.jump_targets:
+                target = self.jump_targets[tag]
+                error = self.app.jump_to_message(self.connection, self.namespace, *target,
+                                                 user_mode=self.user_mode, user_uid=self.scanned_uid)
+                if error:
+                    messagebox.showinfo("Jump to journal", error, parent=self)
+                return "break"
 
     def select_all(self, event=None):
         self.view.tag_add("sel", "1.0", "end-1c")
@@ -241,6 +255,7 @@ class StatusWindow(tk.Toplevel):
         self.previous_period = selection
 
     def start(self):
+        self.jump_targets.clear()
         self.ai_button.configure(state="disabled")
         self.run_button.configure(state="disabled")
         self.period_menu.configure(state="disabled")
@@ -303,10 +318,18 @@ class StatusWindow(tk.Toplevel):
                 line(f"{count:>8,}  {LEVELS[level]:6}  {sender}", "error" if level <= 3 else "warning")
             line()
             line("TOP 30 REPEATED ERROR / WARNING MESSAGES (local time)")
-            for (level, sender, msg), count in repeated.most_common(30):
+            for number, ((level, sender, msg), count) in enumerate(repeated.most_common(30)):
                 display_msg = msg.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\r")
-                line(f"{count:>8,}  {LEVELS[level]:6}  {sender}: {display_msg}", "error" if level <= 3 else "warning")
-                line(" " * 18 + format_occurrence(occurrences.get((level, sender, msg))))
+                severity = "error" if level <= 3 else "warning"
+                bounds = occurrences.get((level, sender, msg))
+                if bounds:
+                    tag = "status_jump_" + str(number)
+                    self.jump_targets[tag] = (bounds[0] // 1000000, level, sender, msg)
+                    line(f"{count:>8,}  {LEVELS[level]:6}  {sender}: {display_msg}", (severity, tag))
+                    line(" " * 18 + format_occurrence(bounds), tag)
+                else:
+                    line(f"{count:>8,}  {LEVELS[level]:6}  {sender}: {display_msg}", severity)
+                    line(" " * 18 + format_occurrence(bounds))
             line()
             line("Counts describe accessible journal entries, not unique faults or a health verdict.")
             if skipped:
