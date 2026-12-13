@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons, FindLog
 
-VERSION = "0.1.34"
+VERSION = "0.1.35"
 VERSION_DATE = "2026-12-13"
-VERSION_NOTE = "Resolve the configured default terminal and adapt service editor launch arguments."
+VERSION_NOTE = "Use systemctl edit --full for full service unit editing instead of --force."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -642,7 +642,7 @@ class App:
             if unit.endswith(".service"):
                 menu.add_separator()
                 menu.add_command(label="Edit service (override)...", command=lambda: self.edit_service(connection, unit, False))
-                menu.add_command(label="Edit service (--force)...", command=lambda: self.edit_service(connection, unit, True))
+                menu.add_command(label="Edit service (--full)...", command=lambda: self.edit_service(connection, unit, True))
             menu.add_separator()
         menu.add_command(label="Copy selected", command=self.copy_selected)
         menu.add_command(label="Copy all", command=self.copy_all)
@@ -653,7 +653,7 @@ class App:
             menu.grab_release()
         return "break"
 
-    def edit_service(self, connection, unit, force):
+    def edit_service(self, connection, unit, full):
         # An interactive terminal is required for the editor and sudo prompts.
         # Never use the background, read-only SSH transport for editing.
         if not re.fullmatch(r"[A-Za-z0-9_:@.\\-]+\.service", unit) or unit.startswith("-"):
@@ -671,8 +671,8 @@ class App:
             messagebox.showerror("Edit service", "No default terminal launcher found (exo-open, xdg-terminal-exec or x-terminal-emulator).", parent=self.root)
             return
         edit = ["sudo", "systemctl", "edit"]
-        if force:
-            edit.append("--force")
+        if full:
+            edit.append("--full")
         edit += ["--", unit]
         host = "Local"
         if connection:
@@ -686,8 +686,11 @@ class App:
             argv += ["--", target, shlex.join(edit)]
         else:
             argv = edit
+        mode_note = ("Edit the complete unit file (systemd may create a full replacement in /etc/systemd/system). "
+                     if full else "Edit a drop-in override file. ")
         if not messagebox.askyesno("Edit service",
                 f"Host: {host}\nCommand: {shlex.join(edit)}\n\n"
+                + mode_note +
                 "This can modify systemd configuration. Changes are saved only if you save in the editor. "
                 "The service will not be restarted automatically by System Loger. Continue?",
                 parent=self.root):
