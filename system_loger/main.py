@@ -19,9 +19,9 @@ from .WarpJournal import message_text, effective_priority
 from .LogHighlight import classify_line
 from . import LnavColors, Appearance, Remote, SystemStatus, AIDiagnostics, DesktopIcons, FindLog
 
-VERSION = "0.1.33"
-VERSION_DATE = "2026-12-05"
-VERSION_NOTE = "Highlight double-clicked status report lines and clarify navigation hints."
+VERSION = "0.1.34"
+VERSION_DATE = "2026-12-13"
+VERSION_NOTE = "Resolve the configured default terminal and adapt service editor launch arguments."
 README_URL = "https://github.com/gausus2/system-loger/blob/main/README.md"
 
 
@@ -660,8 +660,9 @@ class App:
             return
         desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower().split(":")
         # Prefer the system terminal interface on Debian/Ubuntu.
-        if shutil.which("x-terminal-emulator"):
-            terminal = "x-terminal-emulator"
+        default_terminal = shutil.which("x-terminal-emulator")
+        if default_terminal:
+            terminal = os.path.realpath(default_terminal)
         elif shutil.which("xdg-terminal-exec"):
             terminal = "xdg-terminal-exec"
         elif "xfce" in desktop and shutil.which("exo-open"):
@@ -696,12 +697,16 @@ class App:
         warnings = env.get("PYTHONWARNINGS", "")
         env["PYTHONWARNINGS"] = (warnings + "," if warnings else "") + "ignore::SyntaxWarning"
         try:
-            if terminal == "exo-open":
+            terminal_name = os.path.basename(terminal)
+            if terminal_name == "exo-open":
                 launch = [terminal, "--launch", "TerminalEmulator", shlex.join(argv)]
-            elif terminal == "xdg-terminal-exec":
+            elif terminal_name in ("xdg-terminal-exec", "gnome-terminal", "kgx"):
                 launch = [terminal, "--"] + argv
-            else:
+            elif terminal_name in ("terminator", "xfce4-terminal", "mate-terminal", "lxterminal", "tilix", "qterminal"):
                 launch = [terminal, "-e", shlex.join(argv)]
+            else:
+                # Debian x-terminal-emulator convention: -e followed by argv.
+                launch = [terminal, "-e"] + argv
             process = subprocess.Popen(launch, env=env)
         except OSError as exc:
             messagebox.showerror("Edit service", str(exc), parent=self.root)
